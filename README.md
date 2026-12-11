@@ -51,8 +51,12 @@ side panel beside the list instead of a full-screen overlay.
 
 ## Features (all carried over from the phone app)
 
-Scan a bottle by photo or camera roll (label reading, HEIC → JPEG),
-add by hand with search-as-you-type suggestions, auto-pull of name /
+Scan a bottle by photo or camera roll (label reading, HEIC → JPEG).
+The label reader runs several OCR passes (plain, Otsu-thresholded,
+bottle-band crop) and only fills the form and looks the wine up when
+the read is plausible — a screenshot of a bottle in Safari no longer
+turns the browser chrome into a producer name. Add by hand with
+search-as-you-type suggestions, auto-pull of name /
 producer / vintage / region / country / grapes / style plus blend
 percentages, alcohol, ageing, food pairing, critic & community scores
 and tasting notes with source links, official bottle image pull, drink

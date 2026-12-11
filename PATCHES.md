@@ -62,6 +62,64 @@ checks, so below 768px the page is exactly the phone layout.
 - **Actions row:** three across in portrait, five in landscape
   (the shop note spans the full width).
 
+## Label-scanner fix (ported from the phone app, 11 Dec 2026)
+
+`scripts/patch-labelscan.py` (snippet `scripts/snippets/labelscan.js`),
+copied verbatim from the phone app (phone commit `2747a21`) and applied
+here; idempotent, fails loudly on a missing or ambiguous anchor. The
+iPad repo was copied from the phone app before this fix, so until now
+it had the old single-pass scanner — the one that misread Craig's
+Prima Luna Frascati photo (an iPhone screenshot of the bottle in
+Safari) as producer "« Safari", name "rr Ri Zine", then searched the
+web for the gibberish.
+
+- **Multi-pass OCR (`readLabelMultiPass`):** pass 1 whole photo,
+  contrast stretch, PSM 6; pass 2 whole photo, Otsu-thresholded, PSM 6
+  (keeps light-coloured print); pass 3, only when the best so far is
+  weak, the bottle-band crop (x 0.15–0.85, y 0.20–0.95) at PSM 11,
+  which cuts phone/browser chrome out. Passes are scored on confident
+  real words plus wine vocabulary; the best wins, and a strong read
+  (≥5 real words, vocabulary, mean confidence ≥75, checked after pass
+  1 as well) stops the later passes. Includes both bug fixes found
+  during the phone testing: the best-pass comparison compares score
+  objects correctly, and the early-stop bar is the strong-read bar,
+  not a lower one.
+- **Defensive parsing (`parseLabelText` reworked):** strips junk
+  punctuation and fragments (no-vowel tokens, single letters,
+  two-letter tokens not on an allowlist); drops lines whose every word
+  was read at confidence < 50; drops a line that is just a fragment of
+  a fuller line; descriptor lines are evidence for region/country,
+  never name/producer; a leading junk line is skipped when a stronger
+  line follows; a region/country-only line is excluded from the name
+  unless it is the only name line left (FRASCATI is both region and
+  wine name). "Frascati" added to `REGIONS` (it was missing).
+- **Plausibility gate (`labelReadPlausible`)** at all three label call
+  sites (Scan button, add-photo on the form, Scan in the shop): the
+  form is filled and the web lookup fires only when the read is
+  plausible (real-word name, ≥2 real words across name+producer,
+  nameScore ≥4, mean confidence ≥55 with ≥2 high-confidence words);
+  otherwise the form stays blank and Craig is told what was made out
+  and asked to type the name. The shop flow still shows tappable OCR
+  lines but does not auto-lookup. The wine-list reader, barcode,
+  scores, drinkers, price chart and iPad layout are untouched.
+
+  Verification (11 Dec 2026): `npm run build` passes; inline JS
+  parses; patch re-run prints "already applied". The ported code was
+  verified byte-identical to the phone's fix (same patch script and
+  snippet; extracted functions diff empty). Tested with real
+  tesseract.js 5.1.1 in Node on PIL-prepared images replicating the
+  canvas prep: a synthetic Errazuriz label reads exactly (producer
+  Errazuriz, name Reserva Estate Malbec, region Aconcagua Valley,
+  country Chile, vintage 2024, plausible, confidence 95); the
+  gibberish "« Safari / rr Ri Zine" is judged implausible with no
+  lookup; Craig's real Prima Luna photo reads name "Prima Luna",
+  region "Frascati", country "Italy", plausible — the producer comes
+  out as "Nia Primalun" in this harness only, a top-edge OCR fragment
+  from the PIL resampling (the phone's own code gives the identical
+  result under the same harness, and the phone's browser test with
+  real canvas prep read producer "Prima Luna" cleanly). Not verified
+  on a real iPad in Safari.
+
 ## No price-watch cron
 
 `vercel.json` has no cron entries, `app/api/cron/` is deleted, and

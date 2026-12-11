@@ -72,6 +72,7 @@ FILES = [
     "scripts/patch-premium.py",
     "scripts/patch-notebook.py",
     "scripts/patch-drinkers.py",
+    "scripts/patch-labelscan.py",
     "scripts/patch-ipad.py",
     "scripts/snippets/barcode-sheet.html",
     "scripts/snippets/barcode.js",
@@ -81,6 +82,7 @@ FILES = [
     "scripts/snippets/notebook.js",
     "scripts/snippets/drinkers.css",
     "scripts/snippets/drinkers.js",
+    "scripts/snippets/labelscan.js",
     "scripts/snippets/ipad.css",
     "scripts/snippets/ipad.js",
 ]
