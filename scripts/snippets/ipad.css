@@ -1,0 +1,76 @@
+/* ---------- iPad layout (this app only) ----------
+   Tablet shell on top of the tasting-notebook design: a persistent
+   left sidebar, a 2–3 column bottle grid and the wine detail as a
+   side panel beside the list (master–detail) instead of a full-screen
+   overlay. Everything below only applies at tablet widths
+   (min-width: 768px); the phone layout is untouched. This block sits
+   last in the stylesheet, so it wins ties with the notebook rules. */
+
+#ipad-nav{display:none}
+
+@media(min-width:768px){
+  /* --- persistent left sidebar --- */
+  #ipad-nav{
+    display:flex;flex-direction:column;gap:4px;
+    position:fixed;left:0;top:0;bottom:0;width:248px;z-index:40;
+    background:var(--surface);border-right:1px solid var(--border);
+    padding:20px 14px 16px;overflow-y:auto;
+  }
+  #ipad-nav .ipad-brand{font-family:var(--serif);font-size:1.45rem;font-weight:600;line-height:1.15;margin:0 6px 2px}
+  #ipad-nav .ipad-sub{font-size:.82rem;color:var(--dim);margin:0 6px 4px}
+  #ipad-nav .ipad-counts{font-size:.86rem;color:var(--dim);margin:0 6px 14px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+  #ipad-nav .ipad-counts b{color:var(--text);font-variant-numeric:tabular-nums}
+  #ipad-nav .ipad-group{font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:12px 6px 4px}
+  #ipad-nav .ipad-link{
+    display:flex;align-items:center;width:100%;text-align:left;
+    background:transparent;border:0;border-radius:10px;color:var(--text);
+    font:inherit;font-size:.98rem;font-weight:600;padding:10px 12px;min-height:44px;cursor:pointer;
+  }
+  #ipad-nav .ipad-link:hover{background:var(--surface-3)}
+  #ipad-nav .ipad-link[aria-current="true"]{background:#F2E4E7;color:var(--accent)}
+  #ipad-nav .ipad-foot{margin-top:auto;padding:12px 6px 0;font-size:.8rem;color:var(--faint);line-height:1.45;border-top:1px solid var(--border)}
+
+  /* --- content shifts right of the sidebar --- */
+  main.wrap{margin-left:248px;max-width:1000px;padding:24px 28px 48px}
+
+  /* --- actions: three across in portrait, five in landscape --- */
+  .actions{grid-template-columns:1fr 1fr 1fr}
+  .actions .shop-note{grid-column:1/-1}
+
+  /* --- bottle grid: two columns in portrait, three in landscape ---
+     Cards go vertical — bigger 3:4 thumbnail on top, name and rating
+     below — so the grid reads as a shelf of bottles, not a phone list. */
+  .grid{grid-template-columns:1fr 1fr}
+  .grid .card{flex-direction:column;align-items:flex-start;gap:10px;padding:16px}
+  .grid .thumb{width:84px;min-height:112px}
+  .grid .card .body{display:block;width:100%}
+  .grid .card h3{flex-wrap:wrap;font-size:1.12rem}
+  .grid .row-rating{margin-left:auto;flex-direction:row;align-items:baseline;gap:6px}
+  .grid .row-rating .row-status{margin-left:2px}
+
+  /* --- wine detail: docked side panel, list stays visible beside it ---
+     The overlay loses its dimmed backdrop and stops swallowing clicks,
+     so the bottle list remains usable while a wine is open. The panel
+     itself keeps pointer events; the close button and Escape still work. */
+  #ov-detail{justify-content:flex-end;align-items:stretch;padding:0;background:transparent;pointer-events:none}
+  #ov-detail .sheet{
+    pointer-events:auto;width:min(480px,44vw);max-width:480px;height:100dvh;max-height:100dvh;
+    border-radius:0;border-top:0;border-right:0;border-bottom:0;
+    box-shadow:-16px 0 40px rgba(31,27,24,.16);
+  }
+
+  /* --- other sheets: wider, still centred --- */
+  .sheet{max-width:680px}
+  .sheet.wide{max-width:780px}
+
+  /* --- touch targets: nothing smaller than a fingertip --- */
+  .btn{min-height:48px}
+  .chip{min-height:44px}
+  .flavour-chip{min-height:44px}
+  .stepper button{width:44px;height:44px;min-height:44px}
+}
+
+@media(min-width:1024px){
+  .actions{grid-template-columns:repeat(5,1fr)}
+  .grid{grid-template-columns:1fr 1fr 1fr}
+}

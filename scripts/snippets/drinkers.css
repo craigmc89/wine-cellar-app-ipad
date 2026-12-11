@@ -1,0 +1,7 @@
+/* What drinkers say — community & customer reviews (notebook look).
+   Entries reuse the .finding card from the scores section, so the
+   burgundy star rating and 1px rules already apply; this only keeps
+   the list tidy. */
+.drinkers{display:flex;flex-direction:column}
+.drinkers .finding{margin-bottom:2px}
+.drinkers .finding:last-of-type{padding-bottom:2px}
