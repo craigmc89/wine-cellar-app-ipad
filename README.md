@@ -88,6 +88,12 @@ Ported from the phone app on 14 Dec 2026:
   (clean 3×2 grid) opens a sheet of finished bottles, most recently
   finished first; tapping one adds a bottle back into the cellar.
   Applied by `scripts/patch-readd.py`; see `PATCHES.md`.
+- **Merge on load:** opening the app union-merges the server cellar
+  with the on-device copies by wine id (newest copy of each wine
+  wins), then pushes the merged cellar back up — a fuller on-device
+  cellar can never be overwritten by a thinner server copy.
+  Applied by `scripts/patch-merge.py`; see `PATCHES.md`.
+
 
 
 The price watch here checks prices when the app is opened and when

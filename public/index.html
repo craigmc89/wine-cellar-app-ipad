@@ -7980,15 +7980,58 @@ function shrinkSavedPhotos(){
   chain.then(function(){ if (changed){ save(); render(); } });
 }
 
+/* ---------- merge on load (data safety) ---------- */
+/* The cellar can exist in three snapshots at once: the server copy
+   (/api/state), the IndexedDB copy and the localStorage copy. The old
+   load let the server snapshot overwrite both device copies before
+   they were even read, so a fuller on-device cellar (for example
+   wines added before the database existed) was destroyed by opening
+   the app. Now the snapshots are union-merged by wine id instead:
+   every wine present in any copy survives, and where the same id
+   exists in more than one copy, the copy from the snapshot with the
+   newest savedAt wins (ties go to the server, then IndexedDB, then
+   localStorage — the order the snapshots are passed in). Wines with
+   no id cannot be matched across copies, so they are taken only from
+   the newest snapshot rather than duplicated. After merging, save()
+   pushes the merged cellar back to the server and rewrites the
+   device copies, so all three converge. Known trade-off: a wine
+   deleted on one device can reappear if another device still holds
+   an older copy containing it — keeping bottles is preferred over
+   propagating deletions. */
+var serverSnapshot = null; /* {savedAt, wines} from /api/state, if any */
+function mergeSnapshots(snapshots){
+  var sources = snapshots.filter(function(s){ return s && Array.isArray(s.wines); });
+  if (!sources.length) return null;
+  var ordered = sources.slice().sort(function(a, b){
+    return (+b.savedAt || 0) - (+a.savedAt || 0);
+  });
+  var byIdMap = {}, order = [], noId = [];
+  ordered.forEach(function(src, srcIdx){
+    src.wines.forEach(function(w){
+      if (!w || typeof w !== "object") return;
+      if (w.id == null || w.id === ""){ if (srcIdx === 0) noId.push(w); return; }
+      if (!Object.prototype.hasOwnProperty.call(byIdMap, w.id)){
+        byIdMap[w.id] = w;
+        order.push(w.id);
+      }
+    });
+  });
+  return {
+    wines: order.map(function(id){ return byIdMap[id]; }).concat(noId),
+    savedAt: +ordered[0].savedAt || 0
+  };
+}
 function init(){
-  /* Server first: the cellar lives in the database now. If the server
-     has a cellar, seed the device copies from it (newest copy wins on
-     the normal load below, and the server snapshot carries its
-     savedAt), restore the small extras, then run the normal load. If
-     the server is empty or unreachable, the device copies load as
-     before and the first save pushes them up. */
+  /* Load the server cellar, restore the small extras, then run the
+     device load, which union-merges the server snapshot with the
+     on-device copies (see mergeSnapshots) instead of letting the
+     server overwrite them — a fuller on-device cellar must never be
+     destroyed by opening the app. If the server is empty
+     ({wines: null}) or unreachable, the device copies load as before
+     and the first save seeds the server. */
   loadServerState().then(function(server){
     if (server && Array.isArray(server.wines)) {
+      serverSnapshot = { savedAt: +server.savedAt || 0, wines: server.wines };
       serverExtras = {};
       Object.keys(server).forEach(function(k){
         if (["savedAt","wines","recEnrichment","watchAuto","recDismissed"].indexOf(k) === -1)
@@ -7999,9 +8042,6 @@ function init(){
         if (typeof server.watchAuto === "boolean") localStorage.setItem("wine-cellar-watch-auto", server.watchAuto ? "on" : "off");
         if (server.recDismissed) localStorage.setItem("wine-cellar-rec-dismissed", JSON.stringify(server.recDismissed));
       } catch(e){}
-      var snap = JSON.stringify(server);
-      try { if (snap.length < 4500000) localStorage.setItem(STORE_KEY, snap); } catch(e){}
-      return idbSet(STORE_KEY, snap).catch(function(){});
     }
   }).catch(function(){}).then(function(){ initFromDevice(); });
 }
@@ -8014,16 +8054,30 @@ function initFromDevice(){
     return null;
   }).then(function(idbStored){
     var localStored = loadLocalStored();
-    var chosen = null, needsSync = false;
-    if (idbStored && localStored){
-      chosen = localStored.savedAt > idbStored.savedAt ? localStored : idbStored;
-      needsSync = chosen === localStored || localStored.savedAt < idbStored.savedAt;
-    } else if (idbStored || localStored){
-      chosen = idbStored || localStored;
-      needsSync = true; /* create the missing second copy */
-    }
-    if (chosen){
-      wines = chosen.wines;
+    /* Union-merge server + IndexedDB + localStorage by wine id, so
+       no copy can silently destroy wines held only in another. */
+    var merged = mergeSnapshots([serverSnapshot, idbStored, localStored]);
+    var needsSync = false;
+    if (merged){
+      wines = merged.wines;
+      if (!serverSnapshot){
+        needsSync = true; /* seed the server from this device */
+      } else {
+        var serverWines = {};
+        serverSnapshot.wines.forEach(function(w){
+          if (w && w.id != null) serverWines[w.id] = w;
+        });
+        /* Push back up if the merge added wines the server lacks or
+           kept a newer device copy of a wine the server also has. */
+        needsSync = wines.length !== serverSnapshot.wines.length ||
+          wines.some(function(w){
+            return !w || w.id == null || serverWines[w.id] !== w;
+          });
+      }
+      /* Rewrite the device copies if either is missing or stale. */
+      if (!idbStored || !localStored ||
+          idbStored.wines.length !== wines.length ||
+          localStored.wines.length !== wines.length) needsSync = true;
     } else {
       wines = seed();
       needsSync = true;

@@ -417,3 +417,42 @@ the phone's order and verified together before pushing:
   in a real viewport this time (the iPad CSS/JS is unchanged apart
   from the actions-row column count). Not verified on a real iPad
   in Safari, and the live deploy/sync is checked separately.
+
+## Merge on load (`scripts/patch-merge.py`)
+
+- Data-safety fix, 14 Dec 2026. The shared Postgres database was
+  only connected that day and was seeded with a 1-bottle cellar,
+  while Craig's phone held a fuller on-device copy. The old
+  `init()` wrote the server snapshot over both device copies
+  (localStorage and IndexedDB) before reading them, so opening the
+  app would have destroyed the fuller copy.
+- Now `init()` only stashes the server snapshot (`serverSnapshot`;
+  `serverExtras`, `recEnrichment`, `watchAuto` and `recDismissed`
+  handling unchanged), and `initFromDevice()` union-merges server +
+  IndexedDB + localStorage by wine id (`mergeSnapshots` in
+  `scripts/snippets/merge.js`): every wine present in any copy
+  survives; where the same id exists in more than one copy, the
+  copy from the snapshot with the newest `savedAt` wins (ties go to
+  the server, then IndexedDB, then localStorage). Wines with no id
+  are taken only from the newest snapshot, never duplicated. After
+  merging, `save()` pushes the merged cellar back to the server and
+  rewrites the device copies whenever the merge differs from the
+  server copy or a device copy is missing/stale, so all copies
+  converge.
+- Unchanged: an empty server (`{wines: null}`) still seeds from the
+  device; with no snapshot anywhere the seed bottle still appears;
+  a server cellar of `[]` with empty device copies stays empty.
+- Known trade-off: a wine deleted on one device can reappear if
+  another device still holds an older copy containing it. Keeping
+  bottles is preferred over propagating deletions; tombstones would
+  be the follow-up if deletions ever need to stick across devices.
+- Verification (14 Dec 2026): `npm run build` passes; inline JS
+  parses; jsdom harness (stubbed `/api/state`, seeded localStorage;
+  jsdom has no IndexedDB, so the device copy is localStorage —
+  IndexedDB feeds the same merge) covering: server 1 wine + device
+  3 (incl. the server's) merges to 3 and pushes up; server 3 +
+  device 1 merges to 3; same id edited in both, newer `savedAt`
+  wins either way round; server `{wines: null}` + device 2 seeds
+  the server; no snapshots anywhere keeps the seed bottle. Not
+  verified on a real phone/iPad — that is Craig opening the app
+  once this deploy is live.
