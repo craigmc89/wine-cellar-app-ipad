@@ -686,3 +686,52 @@ labels: at 900px whole-photo PSM6 floods junk and band reads are
 partial; at 1800px band + inverted/sharpened reads Estevez,
 Errazuriz and Prima Luna cleanly incl. vintage. Confirming test is
 Craig re-scanning the Estevez bottle.
+
+## Label OCR grape context (14 Dec 2026, Estevez re-scan 3)
+
+Craig re-scanned the Estevez after the fragment fix: no longer a
+hard failure, but producer "Ping", name "Noir Reserva", searching
+"Ping Noir Reserva 2025". PINOT had been OCR'd as "Ping" — edit
+distance 2 from Pinot, beyond the vocabulary corrector's distance-1
+limit for short words — the grape split across lines, ESTEVEZ was
+not in the winning pass, and the parser took the first line as the
+producer.
+
+Fixes (`scripts/patch-ocr-grape.py`, both apps): grape-context
+correction over the whole text including line breaks — a token
+beside Noir/Blanc/Grigio/Sauvignon/Franc/etc. within edit distance
+2 of the grape's first word with a shared 3-letter prefix is
+corrected (Ping/Pino/Pinof Noir -> Pinot Noir, Sauvignom Blanc,
+Cabernrt Sauvignon/Franc, Chenim Blanc); single-word grapes
+corrected on one edit with Reserva/Crianza/Estate context beside
+them (Malbce, Chardonnau, Tempranilo, Shirax). Producer names are
+protected outright, Pingus above all (a real producer, never
+Pinot), plus Baron/Prima/Catena/Marzano/Estevez/Errazuriz. Parser:
+a grape split across candidate lines is merged into one name line;
+a grape-led first line is the name, never the producer (also fixes
+"Chardonnay / Reserva" -> producer Chardonnay); a later
+single-token line is promoted to producer (merged candidate appends
+in pass order, so ESTEVEZ can land after the grape lines); a short
+all-caps line is kept despite low word confidence (small producer
+print). Merged-pass parse quality values a producer at 12 (was 5)
+and the merged read needs only a +2 margin, so a producer only one
+pass read is not discarded. candidateQueries runs a
+corrected-grape phrasing early ("Pinot Noir Reserva 2025 wine",
+with region when read) within the picker's first three queries.
+Also fixed: editDistance transposition used the wrong row, so
+"malbce"->"malbec" cost 2; fragment region phrase no longer builds
+"Valle de Ribera del Duero"; no "Rioja Reserva Rioja" query.
+
+Verified (parser harness, both apps identical): Craig's three
+failures — (a) Frees/Pinot Nor Reserva Valle de Cas -> Pinot Noir
+Reserva, Casablanca Valley, grape queries in first three;
+(b) ail/RESER/VALLE DE CASABLANCA -> fragment identity, Reserva
+Valle de Casablanca queries; (c) Ping/Noir Reserva/2025 -> producer
+blank, name Pinot Noir Reserva, grapes Pinot Noir, first query
+"Pinot Noir Reserva 2025 wine", Estevez candidate ranks first
+(65 vs 52 for a literal Ping candidate). Clean Estevez/Errazuriz/
+Prima Luna unchanged; Pingus/Baron de Ley/San Marzano/Catena
+protected; gibberish and "Product of Italy" still implausible;
+low-confidence ESTEVEZ line kept as producer; full-page JS syntax
+checked. No live cellar writes. Confirming test is Craig
+re-scanning the Estevez bottle.
