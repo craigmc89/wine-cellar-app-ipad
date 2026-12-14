@@ -30,13 +30,18 @@ export async function POST(req: Request) {
   try {
     const results = await searchWeb(query);
     if (Array.isArray(results) && results.length) {
-      await setCached(key, results,
+      void setCached(key, results,
         isPriceQuery(query) ? TTL.searchPriceSeconds : TTL.searchSeconds);
+    } else if (Array.isArray(results)) {
+      /* Upstream answered with nothing: remember briefly so obscure
+         queries don't re-hammer the rate limit on every tap. */
+      void setCached(key, [], TTL.searchEmptySeconds);
     }
     return NextResponse.json({ results });
   } catch (e) {
+    const status = (e as { status?: number })?.status;
     return NextResponse.json(
-      { results: [], error: "Search failed" },
+      { results: [], error: status === 429 ? "Search is busy — try again in a moment" : "Search failed" },
       { status: 502 }
     );
   }

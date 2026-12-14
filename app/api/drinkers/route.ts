@@ -58,7 +58,9 @@ export async function POST(req: Request) {
   try {
     const reviews = await lookupDrinkerReviews(identity);
     if (Array.isArray(reviews) && reviews.length) {
-      await setCached(key, reviews, TTL.drinkersSeconds);
+      void setCached(key, reviews, TTL.drinkersSeconds);
+    } else if (Array.isArray(reviews)) {
+      void setCached(key, [], TTL.negativeSeconds);
     }
     return NextResponse.json({ reviews });
   } catch (e) {

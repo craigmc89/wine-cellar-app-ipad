@@ -26,6 +26,9 @@ import { sql } from "@vercel/postgres";
 
 export const TTL = {
   drinkersSeconds: 24 * 60 * 60,
+  negativeSeconds: 12 * 60 * 60,
+  searchEmptySeconds: 60 * 60,
+  barcodeWebSeconds: 7 * 24 * 60 * 60,
   searchPriceSeconds: 30 * 60,
   searchSeconds: 6 * 60 * 60,
   scoresSeconds: 7 * 24 * 60 * 60,
@@ -93,18 +96,26 @@ function ensureTable(): Promise<void> {
 
 export async function getCached<T>(key: string): Promise<T | null> {
   try {
-    if (!dbConfigured()) {
-      const hit = memory.get(key);
-      if (hit && hit.expiresAt > Date.now()) return hit.data as T;
-      if (hit) memory.delete(key);
-      return null;
-    }
-    await ensureTable();
-    const { rows } = await sql`
-      SELECT data FROM search_cache
-      WHERE cache_key = ${key} AND expires_at > NOW()
-    `;
-    return rows.length ? (rows[0].data as T) : null;
+    const hit = memory.get(key);
+    if (hit && hit.expiresAt > Date.now()) return hit.data as T;
+    if (hit) memory.delete(key);
+    if (!dbConfigured()) return null;
+    const query = (async () => {
+      await ensureTable();
+      const { rows } = await sql`
+        SELECT data FROM search_cache
+        WHERE cache_key = ${key} AND expires_at > NOW()
+      `;
+      return rows.length ? (rows[0].data as T) : null;
+    })();
+    /* A hung database connection must not hang the lookup: after
+       1.5s treat it as a cache miss and search live. */
+    const data = await Promise.race([
+      query,
+      new Promise<null>((res) => setTimeout(() => res(null), 1500)),
+    ]);
+    if (data != null) memory.set(key, { data, expiresAt: Date.now() + 5 * 60 * 1000 });
+    return data;
   } catch {
     return null;
   }
@@ -116,6 +127,7 @@ export async function setCached(
   ttlSeconds: number
 ): Promise<void> {
   try {
+    memory.set(key, { data, expiresAt: Date.now() + Math.min(ttlSeconds, 300) * 1000 });
     if (!dbConfigured()) {
       if (memory.size > 500) {
         const now = Date.now();

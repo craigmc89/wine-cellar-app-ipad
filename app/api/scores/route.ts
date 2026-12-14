@@ -59,10 +59,15 @@ export async function POST(req: Request) {
     // would hide a real score. (Genuine no-score wines simply
     // re-check next time — correct, if slower.)
     const found = Array.isArray(scores) && scores.some(
-      (s: { score?: unknown; sourceUrl?: unknown }) =>
-        s && (s.score != null || s.sourceUrl));
+      (s: { score?: unknown }) => s && s.score != null);
     if (found) {
-      await setCached(key, scores, TTL.scoresSeconds);
+      void setCached(key, scores, TTL.scoresSeconds);
+    } else if (Array.isArray(scores) && scores.length) {
+      /* All-null (incl. pages found but no score extracted): cache
+         only 12h, not 7 days — a rate-limited lookup must not lock
+         in "No score published" for a week, but repeat Refresh taps
+         on a genuinely unpublished wine shouldn't re-run 20s. */
+      void setCached(key, scores, TTL.negativeSeconds);
     }
     return NextResponse.json({ scores });
   } catch (e) {

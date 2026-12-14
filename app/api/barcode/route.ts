@@ -132,7 +132,7 @@ async function fetchJson(url: string, timeoutMs: number): Promise<unknown> {
       signal: ctl.signal,
       headers: { "User-Agent": "WineCellar/1.0 (personal cellar app)", Accept: "application/json" },
     });
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.ok) { const e = new Error("HTTP " + r.status) as Error & { status?: number }; e.status = r.status; throw e; }
     return await r.json();
   } finally {
     clearTimeout(timer);
@@ -151,10 +151,13 @@ async function lookupOpenFoodFacts(code: string): Promise<
   };
   try {
     data = (await fetchJson(
-      "https://world.openfoodfacts.org/api/v2/product/" + code + ".json",
-      10000
+      "https://world.openfoodfacts.org/api/v2/product/" + code +
+        ".json?fields=product_name,brands,categories,origins",
+      8000
     )) as typeof data;
-  } catch {
+  } catch (e) {
+    /* OFF 404 is a definitive not-found, not an error. */
+    if ((e as { status?: number })?.status === 404) return { status: "missing" };
     return { status: "error" };
   }
   const p = (data && data.product) || {};
@@ -225,8 +228,16 @@ async function lookupWebSearch(code: string): Promise<WineHit | null> {
     const title = String(r.title || "");
     const snippet = String(r.snippet || "");
     const text = fold(title + " " + snippet);
+    /* The result must actually mention this barcode — otherwise an
+       invented code "resolves" to whatever wine page ranks first
+       (measured false positive: a retailer homepage). */
+    if ((title + " " + snippet).indexOf(code) === -1) continue;
+    try {
+      const u = new URL(String(r.url || ""));
+      if (u.pathname.replace(/\//g, "").length < 3) continue; /* homepage */
+    } catch { continue; }
     if (!/wine/.test(text) && !GRAPES.some((g) => text.indexOf(g) !== -1)) continue;
-    const name = cleanSearchTitle(title);
+    const name = cleanSearchTitle(title).replace(/[\s·\-–—|,.:]+$/g, "").trim();
     if (name.length < 8 || name.length > 90) continue;
     if (/search|results|barcode|upc|ean/i.test(name)) continue;
     return {
@@ -267,7 +278,7 @@ export async function POST(req: Request) {
   const off = await lookupOpenFoodFacts(code);
   if (off.status === "wine") {
     const payload = { ok: true, code, ...off.hit };
-    await setCached(key, payload, TTL.barcodeSeconds);
+    void setCached(key, payload, TTL.barcodeSeconds);
     return NextResponse.json(payload);
   }
   if (off.status === "not-wine") {
@@ -278,14 +289,14 @@ export async function POST(req: Request) {
       name: off.name,
       message: "That barcode is " + (off.name || "a product") + " — not a wine.",
     };
-    await setCached(key, payload, TTL.barcodeSeconds);
+    void setCached(key, payload, TTL.barcodeSeconds);
     return NextResponse.json(payload);
   }
 
   const web = await lookupWebSearch(code);
   if (web) {
     const payload = { ok: true, code, ...web };
-    await setCached(key, payload, TTL.barcodeSeconds);
+    void setCached(key, payload, TTL.barcodeWebSeconds);
     return NextResponse.json(payload);
   }
   const miss = {
@@ -297,7 +308,7 @@ export async function POST(req: Request) {
   // Only cache the miss when Open Food Facts actually answered;
   // a network failure there is not evidence the barcode is unknown.
   if (off.status !== "error") {
-    await setCached(key, miss, TTL.barcodeMissSeconds);
+    void setCached(key, miss, TTL.barcodeMissSeconds);
   }
   return NextResponse.json(miss);
 }

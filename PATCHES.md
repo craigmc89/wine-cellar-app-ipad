@@ -570,3 +570,47 @@ enrichment burst deferred to idle; dialog focus trap/restore; card
 title wrap, sort-select CSS, 44px tap targets, lazy thumbnails;
 fmtDate validation, Damerau transpositions, strict barcode digits,
 vintage validation.
+
+## Scan & search speed/errors (14 Dec 2026)
+
+Craig reported bottle scanning/searching slow with errors. Measured
+locally before: healthy search 1.7-3.8s but a 429 cost fixed 3s
+sleeps + retries on both engines (worst case 106s, past the 60s
+function limit); scores 17-22s all-null; drinkers 10-16s re-run
+every refresh; Auto-fill 4-5 sequential searches before scores;
+label OCR created/destroyed a Tesseract worker per pass on up to
+4.6MP interpolated PNGs.
+
+Server: 9s search attempts, no blind retry on 429/4xx (other engine
+instead), max 3 concurrent upstream searches per instance (the app
+was rate-limiting itself), typed upstream errors + honest "search is
+busy" message, browser-like headers + optional JINA_API_KEY env,
+results capped/trimmed; scores stagger 300ms + 22s per-source
+deadline (partial return), all-null cached 12h not 7 days (found =
+actual score, not sourceUrl — a rate-limited lookup had locked in
+"No score published" for a week); drinkers 3 queries not 4, parallel
+page fetches, empty cached 12h; empty search cached 1h; cache L1
+memory + 1.5s DB-read timeout + non-blocking writes; barcode OFF
+fields= + 404=missing, web hit must mention the barcode digits and
+not be a homepage (invented code previously resolved to a retailer
+homepage, cached 30 days), web hits cached 7 days.
+
+Client: one warm Tesseract worker reused across passes, preloaded
+when the photo chooser opens, 35s pass timeout, CDN load timeout +
+fail-fast (no 3x retry then blaming the label), OCR prep capped at
+2.2MP, parse-based early stop after a plausible read with
+vintage/grape/region, TextDetector-empty falls through to Tesseract;
+lookup queries parallel (800ms delay dropped), scores/drinkers start
+at lookup start not after image mining, picker candidate queries
+parallel, Auto-fill seq guard; searchWeb 22s server timeout and an
+OK-but-empty result no longer triggers the slow direct chain;
+direct fallback 10s/no 429 retry; timed fetches for
+scores/drinkers/barcode; barcode native detection reschedules after
+a bad checksum, ZXing hints (EAN/UPC + TRY_HARDER) + camera-denial
+message, double-tap guard.
+
+Measured after (local): search exact 1.9s, typo 3.7s, cache ~10ms;
+scores Errazuriz 4.6s then 10ms; drinkers 1.5s then 6ms; invented
+barcode correctly not-found; Jam Shed barcode 0.5s. Remaining limit:
+anonymous Jina/Brave per-IP rate limits (429s observed under load);
+a free JINA_API_KEY set in both Vercel projects would raise them.

@@ -1542,18 +1542,26 @@ function sanitizeScores(scores){
       checkedAt: typeof s.checkedAt === "string" ? s.checkedAt.slice(0, 10) : null };
   });
 }
-function fetchServerScores(identity){
-  /* Never throws: a failed lookup means "no scores this time", not a
-     broken save. The existing findings lookup still runs either way. */
-  return fetch("/api/scores", { method: "POST",
+function fetchJsonTimed(url, bodyObj, timeoutMs){
+  var ctl = ("AbortController" in window) ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function(){ ctl.abort(); }, timeoutMs || 25000) : null;
+  return fetch(url, { method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: identity.name || "", producer: identity.producer || "",
-      vintage: identity.vintage || "", grapes: identity.grapes || "",
-      region: identity.region || "", country: identity.country || "" })
+    body: JSON.stringify(bodyObj),
+    signal: ctl ? ctl.signal : undefined
   }).then(function(r){
     if (!r.ok) throw new Error("HTTP " + r.status);
     return r.json();
-  }).then(function(j){
+  }).then(function(j){ if (timer) clearTimeout(timer); return j; },
+          function(e){ if (timer) clearTimeout(timer); throw e; });
+}
+function fetchServerScores(identity){
+  /* Never throws: a failed lookup means "no scores this time", not a
+     broken save. The existing findings lookup still runs either way. */
+  return fetchJsonTimed("/api/scores", { name: identity.name || "", producer: identity.producer || "",
+      vintage: identity.vintage || "", grapes: identity.grapes || "",
+      region: identity.region || "", country: identity.country || "" }, 30000)
+  .then(function(j){
     if (!j || !Array.isArray(j.scores)) return null;
     return sanitizeScores(j.scores);
   }).catch(function(){ return null; });
@@ -1600,15 +1608,10 @@ function sanitizeDrinkerReviews(reviews){
 function fetchServerDrinkers(identity){
   /* Never throws: a failed lookup means "no reviews this time", not a
      broken save. The existing scores lookup still runs either way. */
-  return fetch("/api/drinkers", { method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: identity.name || "", producer: identity.producer || "",
+  return fetchJsonTimed("/api/drinkers", { name: identity.name || "", producer: identity.producer || "",
       vintage: identity.vintage || "", grapes: identity.grapes || "",
-      region: identity.region || "", country: identity.country || "" })
-  }).then(function(r){
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
-  }).then(function(j){
+      region: identity.region || "", country: identity.country || "" }, 25000)
+  .then(function(j){
     if (!j || !Array.isArray(j.reviews)) return null;
     return sanitizeDrinkerReviews(j.reviews);
   }).catch(function(){ return null; });
@@ -2516,6 +2519,7 @@ function pickPhoto(source, cb, opts){
 /* Chooser sheet used by the main Scan button and "Scan another bottle". */
 var chooserCb = null, chooserOpts = null;
 function openPhotoChooser(title, cb, opts){
+  preloadOcr();
   $("#photo-source-title").textContent = title;
   chooserCb = cb; chooserOpts = opts || null;
   openOv("ov-photo-source");
@@ -2583,16 +2587,17 @@ function loadZxing(){
       else { zxingPromise = null; reject(new Error("barcode reader unavailable")); }
     };
     s.onerror = function(){ zxingPromise = null; reject(new Error("barcode reader download failed")); };
+    setTimeout(function(){ if (!window.ZXing){ zxingPromise = null; reject(new Error("barcode reader download timed out")); } }, 20000);
     document.head.appendChild(s);
   });
   return zxingPromise;
 }
+var barcodeResolving = false;
 function resolveBarcode(code){
+  if (barcodeResolving) return Promise.resolve();
+  barcodeResolving = true;
   barcodeStatus("Barcode " + code + " — looking it up…");
-  return fetch("/api/barcode", { method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code: code })
-  }).then(function(r){ return r.json(); }).then(function(j){
+  return fetchJsonTimed("/api/barcode", { code: code }, 20000).then(function(j){
     if (j && j.ok && j.name){
       closeOv("ov-barcode");
       openForm(null, { list: "cellar",
@@ -2612,7 +2617,7 @@ function resolveBarcode(code){
       : "No wine found for barcode " + code + " — try scanning the label, or add the wine by hand.");
   }).catch(function(){
     barcodeStatus("The barcode lookup could not reach the server — check the connection and try again.");
-  });
+  }).then(function(){ barcodeResolving = false; });
 }
 function onBarcodeRead(raw){
   var code = String(raw || "").replace(/\D/g, "");
@@ -2629,7 +2634,12 @@ function scanBarcodeNative(video){
     if (video.readyState >= 2 && barcodeDetector){
       barcodeDetector.detect(video).then(function(codes){
         if (!barcodeActive) return;
-        if (codes && codes.length) { onBarcodeRead(codes[0].rawValue); return; }
+        if (codes && codes.length){
+          var raw = codes[0].rawValue;
+          if (eanCheck(String(raw || "").replace(/\D/g, ""))){ onBarcodeRead(raw); return; }
+          barcodeStatus("That didn't read as a valid barcode — hold the bottle steady and try again.");
+        }
+        if (barcodeActive) barcodeRaf = requestAnimationFrame(tick);
         barcodeRaf = requestAnimationFrame(tick);
       }).catch(function(){
         if (barcodeActive) barcodeRaf = requestAnimationFrame(tick);
@@ -2675,12 +2685,27 @@ function startBarcodeCamera(){
   }
   loadZxing().then(function(){
     if (!barcodeActive) return;
-    barcodeReader = new ZXing.BrowserMultiFormatReader();
+    var hints = null;
+    try {
+      hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,
+        [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8,
+         ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    } catch(e){ hints = null; }
+    barcodeReader = new ZXing.BrowserMultiFormatReader(hints);
     barcodeStatus("Point the camera at the barcode on the back of the bottle…");
-    barcodeReader.decodeFromVideoDevice(null, "barcode-video", function(result, err){
+    var started = barcodeReader.decodeFromVideoDevice(null, "barcode-video", function(result, err){
       if (!barcodeActive) return;
       if (result) onBarcodeRead(result.getText());
       /* err is set on most frames while nothing is in view yet; ignore it. */
+    });
+    if (started && started.catch) started.catch(function(e){
+      if (!barcodeActive) return;
+      view.classList.add("off");
+      barcodeStatus(e && e.name === "NotAllowedError"
+        ? "Camera access was blocked — allow the camera for this site, or choose a photo of the barcode / type the number instead."
+        : "The camera couldn't be opened — choose a photo of the barcode, or type the number below.");
     });
   }).catch(function(){
     view.classList.add("off");
@@ -2943,12 +2968,52 @@ function loadTesseract(){
     tesseractPromise = new Promise(function(resolve, reject){
       var s = document.createElement("script");
       s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
-      s.onload = function(){ resolve(window.Tesseract); };
+      s.onload = function(){
+        if (window.Tesseract) resolve(window.Tesseract);
+        else { tesseractPromise = null; reject(new Error("reader unavailable")); }
+      };
       s.onerror = function(){ tesseractPromise = null; reject(new Error("reader download failed")); };
+      setTimeout(function(){
+        if (!window.Tesseract){ tesseractPromise = null; reject(new Error("reader download timed out")); }
+      }, 25000);
       document.head.appendChild(s);
     });
   }
   return tesseractPromise;
+}
+/* One warm OCR worker for the session. T.recognize() creates and
+   destroys a worker (WASM core + language data) on every call, so a
+   three-pass label scan paid that start-up three times. */
+var ocrWorkerPromise = null, ocrWorker = null;
+function getOcrWorker(){
+  if (!ocrWorkerPromise){
+    ocrWorkerPromise = loadTesseract().then(function(T){
+      if (!T.createWorker) throw new Error("no worker api");
+      return T.createWorker("eng");
+    }).then(function(w){ ocrWorker = w; return w; })
+    .catch(function(e){ ocrWorkerPromise = null; throw e; });
+  }
+  return ocrWorkerPromise;
+}
+function preloadOcr(){ getOcrWorker().catch(function(){}); }
+function ocrRecognize(src, psm){
+  var work = getOcrWorker().then(function(w){
+    return w.setParameters({ tessedit_pageseg_mode: String(psm || 6),
+      preserve_interword_spaces: "1" }).then(function(){ return w.recognize(src); });
+  }).catch(function(){
+    /* Worker route failed (old library, WASM issue): fall back to the
+       one-shot API rather than failing the scan. */
+    return loadTesseract().then(function(T){
+      return T.recognize(src, "eng", { tessedit_pageseg_mode: String(psm || 6),
+        preserve_interword_spaces: "1" });
+    });
+  });
+  return Promise.race([work, new Promise(function(_, reject){
+    setTimeout(function(){
+      if (ocrWorker){ try { ocrWorker.terminate(); } catch(e){} ocrWorker = null; ocrWorkerPromise = null; }
+      reject(new Error("label reader timed out"));
+    }, 35000);
+  })]);
 }
 /* OCR prep: upscale, greyscale and boost contrast, so small red/black
    print on a wine list survives. Returns a data URL, or the original
@@ -2991,8 +3056,12 @@ function prepOcrImage(img, crop, mode){
       }
     }
     if (!sw || !sh) return null;
-    /* Aim for ~1400px wide: enough pixels for small print. */
+    /* Aim for ~1400px wide, but cap total pixels: a tall screenshot
+       upscaled width-only became a 4.3MP interpolated PNG with no
+       extra information, just slower OCR. */
     var scale = Math.max(1, 1400 / sw);
+    scale = Math.min(scale, Math.sqrt(2200000 / (sw * sh)));
+    if (scale < 0.35) scale = 0.35;
     var c = document.createElement("canvas");
     c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
     var ctx = c.getContext("2d");
@@ -3019,23 +3088,13 @@ function prepOcrImage(img, crop, mode){
   } catch(e){ return null; }
 }
 function ocrWithTesseract(src, psm){
-  return loadTesseract().then(function(T){
-    return T.recognize(src, "eng", {
-      tessedit_pageseg_mode: String(psm || 6),
-      preserve_interword_spaces: "1"
-    });
-  }).then(function(r){ return r.data.text || ""; });
+  return ocrRecognize(src, psm).then(function(r){ return r.data.text || ""; });
 }
 /* Same as ocrWithTesseract, but keeps each word with its confidence —
    the label reader scores passes and gates the lookup on it. The
    wine-list reader keeps using ocrWithTesseract (plain text). */
 function ocrWithTesseractDetailed(src, psm){
-  return loadTesseract().then(function(T){
-    return T.recognize(src, "eng", {
-      tessedit_pageseg_mode: String(psm || 6),
-      preserve_interword_spaces: "1"
-    });
-  }).then(function(r){
+  return ocrRecognize(src, psm).then(function(r){
     var words = (r.data.words || []).map(function(w){
       return { text: w.text || "", confidence: +w.confidence || 0 };
     });
@@ -3092,9 +3151,25 @@ function readLabelMultiPass(img, photo){
     if (!best || s.score > best.score.score) best = { res: res, score: s };
     return s;
   }
+  var readerFailed = false;
   function pass(prep, psm){
-    if (!prep) return Promise.resolve(null);
-    return ocrWithTesseractDetailed(prep, psm).then(consider).catch(function(){ return null; });
+    if (!prep || readerFailed) return Promise.resolve(null);
+    return ocrWithTesseractDetailed(prep, psm).then(consider).catch(function(e){
+      /* A reader that cannot load will not load on pass 2 or 3:
+         fail fast with the real error instead of retrying the CDN
+         three times and blaming the label. */
+      if (e && /reader|timed out/i.test(e.message || "")) { readerFailed = true; throw e; }
+      return null;
+    });
+  }
+  function parseStrongEnough(){
+    if (!best) return false;
+    try {
+      var meta = { confidence: best.score.avgConf, highConfWords: best.score.highConfWords, words: best.res.words };
+      var parsed = parseLabelText(best.res.text, meta);
+      return labelReadPlausible(parsed, meta) &&
+        !!(parsed.vintage || parsed.grapes || parsed.region);
+    } catch(e){ return false; }
   }
   function finish(){
     var res = best ? best.res : { text: "", words: [] };
@@ -3113,7 +3188,7 @@ function readLabelMultiPass(img, photo){
     return s && s.realWords >= 5 && s.vocab >= 2 && s.avgConf >= 75;
   }
   return pass(std, 6).then(function(){
-    if (isStrong(best ? best.score : null)) return null; /* clean label: one pass is enough */
+    if (isStrong(best ? best.score : null) || parseStrongEnough()) return null; /* clean label: one pass is enough */
     var otsu = prepOcrImage(img, null, "otsu") || photo;
     return pass(otsu, 6);
   }).then(function(){
@@ -3123,7 +3198,7 @@ function readLabelMultiPass(img, photo){
        A merely passable read (four words, one vocabulary hit) still
        earns the third pass: on the Prima Luna label that pass is
        worth far more than the first two. */
-    if (isStrong(s)) return null;
+    if (isStrong(s) || parseStrongEnough()) return null;
     var band = prepOcrImage(img, [0.15, 0.85, 0.20, 0.95]) || photo;
     return pass(band, 11);
   }).then(finish);
@@ -3144,7 +3219,9 @@ function readLabelText(photo, opts){
           });
           /* No word confidences from TextDetector: the plausibility
              gate falls back to the text-only checks. */
-          resolve({ text: blocks.map(function(b){ return b.rawValue; }).join("\n"),
+          var tdText = blocks.map(function(b){ return b.rawValue; }).join("\n");
+          if (!tdText.trim()){ viaTesseract(); return; }
+          resolve({ text: tdText,
             confidence: null, highConfWords: null, realWords: null, words: [] });
         }).catch(function(){ viaTesseract(); });
       } else viaTesseract();
@@ -3477,7 +3554,7 @@ function searchWeb(query){
      public search routes. Any failure falls back to the direct
      DuckDuckGo/Brave route below, exactly as before. */
   var ctl = ("AbortController" in window) ? new AbortController() : null;
-  var timer = ctl ? setTimeout(function(){ ctl.abort(); }, 35000) : null;
+  var timer = ctl ? setTimeout(function(){ ctl.abort(); }, 22000) : null;
   return fetch("/api/search", { method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query: query }),
@@ -3487,9 +3564,9 @@ function searchWeb(query){
     if (!r.ok) throw new Error("HTTP " + r.status);
     return r.json();
   }).then(function(j){
-    if (j && Array.isArray(j.results) && j.results.length)
-      return j.results;
-    throw new Error("empty server search");
+    if (j && Array.isArray(j.results))
+      return j.results; /* empty is an answer, not a failure */
+    throw new Error("bad server search");
   }).catch(function(){
     if (timer) clearTimeout(timer);
     return searchWebDirect(query);
@@ -3502,14 +3579,14 @@ function searchWebDirect(query){
   /* Both public routes rate-limit occasionally; one retry after a pause
      clears most of it, and each route backs the other up. */
   function viaDdg(retried){
-    return fetchText(ddg, 25000).then(parseDdgMarkdown).catch(function(e){
-      if (!retried) return delay(3000).then(function(){ return viaDdg(true); });
+    return fetchText(ddg, 10000).then(parseDdgMarkdown).catch(function(e){
+      if (!retried && !(e && e.status)) return delay(600).then(function(){ return viaDdg(true); });
       throw e;
     });
   }
   function viaBrave(retried){
-    return fetchText(brave, 25000).then(parseBraveHtml).catch(function(e){
-      if (!retried) return delay(3000).then(function(){ return viaBrave(true); });
+    return fetchText(brave, 10000).then(parseBraveHtml).catch(function(e){
+      if (!retried && !(e && e.status)) return delay(600).then(function(){ return viaBrave(true); });
       throw e;
     });
   }
@@ -4372,12 +4449,12 @@ function lookupWine(identity, opts){
      third search) meant it often never arrived before the wine was
      saved or the page closed. */
   var imagePromise = findBraveImage(identity, 2).catch(function(){ return null; });
-  return searchWeb(queries[0]).then(function(r1){
-    collect(r1);
-    return new Promise(function(res){ setTimeout(res, 800); });
-  }).then(function(){
-    return searchWeb(queries[1]).then(collect).catch(function(){});
-  }).then(function(){
+  var scoresPromise = Promise.all([fetchServerScores(identity), fetchServerDrinkers(identity)])
+    .catch(function(){ return [null, null]; });
+  return Promise.all([
+    searchWeb(queries[0]).then(collect).catch(function(){}),
+    searchWeb(queries[1]).then(collect).catch(function(){})
+  ]).then(function(){
     return imagePromise;
   }).then(function(official){
     if (official) return official;
@@ -4408,7 +4485,7 @@ function lookupWine(identity, opts){
        the findings — one entry per source, null when nothing is
        published. A failed scores call leaves the wine's existing
        scores alone. */
-    return Promise.all([fetchServerScores(identity), fetchServerDrinkers(identity)]).then(function(res){
+    return scoresPromise.then(function(res){
       var scores = res[0], drinkers = res[1];
       if (scores) out.scores = scores;
       if (drinkers) out.drinkerReviews = drinkers;
@@ -8543,22 +8620,20 @@ function instantCandidates(identity){
 function findWineCandidates(identity){
   var queries = candidateQueries(identity);
   var collected = instantCandidates(identity);
-  var chain = Promise.resolve();
-  queries.forEach(function(query, idx){
-    chain = chain.then(function(){
-      /* Two phrasings are usually plenty; a third only runs when the
-         first two found little. Server caching makes repeats cheap. */
-      if (idx >= 2 && rankCandidates(identity, collected).length >= 3)
-        return null;
-      return searchWeb(query).then(function(results){
-        (results || []).forEach(function(r){
-          var c = candidateFromResult(r, identity);
-          if (c) collected.push(c);
-        });
-      }).catch(function(){});
-    });
-  });
-  return chain.then(function(){
+  function runQuery(query){
+    return searchWeb(query).then(function(results){
+      (results || []).forEach(function(r){
+        var c = candidateFromResult(r, identity);
+        if (c) collected.push(c);
+      });
+    }).catch(function(){});
+  }
+  return Promise.all(queries.slice(0, 2).map(runQuery)).then(function(){
+    /* A third phrasing only when the first two found little. */
+    if (queries.length > 2 && rankCandidates(identity, collected).length < 3)
+      return runQuery(queries[2]);
+    return null;
+  }).then(function(){
     return rankCandidates(identity, collected);
   });
 }
@@ -8641,8 +8716,10 @@ function finishMatchPicker(choice){
    auto-picking. A single exact match goes straight through, so the
    common case costs no extra tap. opts.skipPicker is for flows where
    Craig has already chosen (search-as-you-type suggestions). */
+var formLookupSeq = 0;
 function runFormLookup(force, opts){
   opts = opts || {};
+  var mySeq = ++formLookupSeq;
   var identity = formIdentity();
   if (!identity.name){
     toast("Add the wine name first, then auto-fill.");
@@ -8664,6 +8741,7 @@ function runFormLookup(force, opts){
     [identity.producer, identity.name, identity.vintage]
       .filter(Boolean).join(" ") + "…");
   return findWineCandidates(identity).then(function(candidates){
+    if (mySeq !== formLookupSeq) return null; /* superseded by a newer tap/edit */
     if (!$("#ov-form").classList.contains("open")) return null;
     if (!candidates.length ||
         (candidates.length === 1 && candidateIsExact(identity, candidates[0])))
