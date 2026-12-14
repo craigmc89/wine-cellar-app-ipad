@@ -651,3 +651,38 @@ Remaining limits: a producer garbled beyond vocabulary recognition
 ("Frees") can only be fixed by a better OCR pass or Craig editing
 it — search now succeeds despite it; curved-label truncation of
 non-vocabulary words remains possible.
+
+## Label OCR fragments (14 Dec 2026, Estevez re-scan)
+
+Craig re-scanned the Estevez after the accuracy fix and got a hard
+failure: "I could make out: ail RESER · VALLE DE CASABLANCA" and the
+app gave up. Causes: the photo was shrunk to the stored 900px before
+OCR, starving a small-in-frame dark label; the whole-photo PSM6 pass
+floods the parse with background junk; passes were chosen by raw
+word score and the merged-lines candidate let junk poison the parse;
+an implausible parse discarded usable fragments instead of searching.
+
+Fixes (`scripts/patch-ocr-fragments.py`, both apps): OCR reads a
+separate 1800px copy (stored photo stays 900px, never saved/synced);
+pass order band -> band inverted+sharpened (light-on-dark) -> whole
+-> band-Otsu; passes chosen by parse quality; merged candidate only
+from strong lines and only when measurably better; RESER -> RESERVA
+prefix correction (reserva/reserve tie resolved to Reserva) and lone
+3-letter fragment lines ("ail") dropped; candidateFromResult region
+fields fixed (hit is an object, was hit[0]). Fragment fallback: an
+implausible parse with grape/region/reserva/vintage signals pre-fills
+vintage/region/country/grapes/style and runs the match picker with
+fragment queries ("Reserva Valle de Casablanca wine") instead of
+giving up — in the add form, main Scan and shop scan. Only no usable
+fragments, or search finding nothing, shows "didn't read clearly".
+Shop re-read button bug fixed (passed the result object as text).
+
+Verified: jsdom 34/34 across both apps (Craig's exact fragments parse
+to RESERVA + Casablanca Valley, fragment identity + queries built,
+Estevez candidate ranks 50 for fragments, wrong wine rejected, clean
+Estevez/Prima Luna/Errazuriz plausible, gibberish no fragment).
+Tesseract.js harness on synthetic small-in-frame tilted/blurred
+labels: at 900px whole-photo PSM6 floods junk and band reads are
+partial; at 1800px band + inverted/sharpened reads Estevez,
+Errazuriz and Prima Luna cleanly incl. vintage. Confirming test is
+Craig re-scanning the Estevez bottle.
