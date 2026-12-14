@@ -735,3 +735,38 @@ protected; gibberish and "Product of Italy" still implausible;
 low-confidence ESTEVEZ line kept as producer; full-page JS syntax
 checked. No live cellar writes. Confirming test is Craig
 re-scanning the Estevez bottle.
+
+## UI-chrome OCR rejection + image relevance (14 Dec 2026, Estevez re-scan 4)
+
+Craig re-scanned the Estevez and got producer "Take photo", name
+"Remove photo label photo Lakes the bottle easy la...", vintage
+2025, and an "official image" from takeoffwipe.com. The OCR input
+contained a screenshot of the add form (its buttons/help text,
+"makes" misread as "Lakes"); real-word UI lines passed the
+plausibility gate, auto-fill searched the nonsense, and the image
+scorer counted generic words (photo/label/bottle/easy) as identity
+evidence, so a label-removing wipe passed as the bottle shot.
+
+Fixes (`scripts/patch-ocr-ui-chrome.py`, both apps): UI/browser
+chrome lines dropped before vocabulary correction (correction had
+turned the field label "Vintage" into the grape "Pinotage") and
+from the merged-lines candidate; sentence-like names and UI
+verb-phrase producers implausible; mostly-UI reads flagged
+screenshotLike — real fragments still go to the match picker,
+otherwise Craig is told it looks like a screenshot. Auto-fill,
+lookupWine and image search refuse implausible identities; a fresh
+photo clears UI nonsense (and any image pulled for it) and
+re-reads. Official image needs distinctive evidence: producer or
+distinctive name words in title/URL/host, and with a known
+producer an unrelated host must name the producer (trusted
+producer/retailer og/JSON-LD images with opaque filenames kept);
+wide shots penalised harder. Web-title candidates and shop OCR
+line buttons reject UI/sentence text.
+
+Verified (jsdom harness, both apps, 31/31): Craig's four failures
+— (a) Frees/Pinot Nor, (b) fragments, (c) Ping/Noir, (d) UI
+chrome + takeoffwipe image rejected, lookup/image search refuse
+the nonsense identity; screenshot+bottle text now parses cleanly
+as Estevez Pinot Noir Reserva; clean Estevez/Errazuriz/Prima Luna
+unchanged, Pingus protected, Aldi/Vivino/small-retailer bottle
+images still accepted. No live cellar writes.

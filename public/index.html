@@ -3251,7 +3251,8 @@ function readLabelMultiPass(img, photo){
             var clean = cleanLabelLine(l);
             var singleCaps = clean.split(/\s+/).length === 1 &&
               /^[A-ZÀ-Þ]{4,}$/.test(clean.replace(/[^A-Za-zÀ-ÿ]/g, ""));
-            if (!clean || (labelLineScore(clean) < 4 && !singleCaps)) return;
+            if (!clean || labelLineIsUi(clean) ||
+                (labelLineScore(clean) < 4 && !singleCaps)) return;
             var k = fold(clean);
             if (k && !seenLine[k]){ seenLine[k] = 1; mergedLines.push(clean); }
           });
@@ -3403,8 +3404,86 @@ function labelLineScore(line){
    with at least two high-confidence real words. A fragmentary read
    ("rr Ri Zine") fails every one of these; "Prima Luna / Frascati"
    passes them all. */
+
+/* UI chrome must never become a wine. A screenshot of this app (or
+   Safari) OCRs beautifully — real words, high confidence — and the
+   old plausibility gate waved it through: Craig's Estevez scan
+   filled producer "Take photo" and name "Remove photo label photo
+   Lakes the bottle easy la..." (the form's buttons and help text,
+   "makes" misread), then auto-fill searched that nonsense and
+   attached a cleaning-wipe "official image". Lines containing app
+   or browser UI phrases are dropped before parsing; a name that
+   reads as a sentence, or a producer that is a UI verb phrase, is
+   implausible however real its words are. */
+var LABEL_UI_PHRASES = ["take photo", "remove photo", "camera roll",
+  "label photo", "makes the bottle", "bottle easy", "easy to spot",
+  "spot later", "auto fill", "autofill", "in the cellar",
+  "add a wine", "edit wine", "official image", "remove official",
+  "official bottle image", "details serving", "serving scores",
+  "scores reviews", "reviews image", "your rating", "tap up to",
+  "flavours tap", "flavors tap", "finding the best matches",
+  "best matches for", "pulled in the", "check anything",
+  "looks wrong before saving", "type the name", "read clearly",
+  "only read in part", "searching the web", "looking up",
+  "scan a bottle", "scan another", "look it up", "save wine",
+  "save changes", "bottle image is saved", "saved with the wine",
+  "pulled from the web", "choose a photo", "take or choose",
+  "cellar wishlist", "wishlist cellar", "reading the label",
+  "label reader", "details above are yours", "fill in the",
+  "tap the right", "tap a line", "no match chosen", "best match",
+  "safari", "bookmarks", "reading list", "accept cookies",
+  "privacy policy", "terms and conditions", "vercel app"];
+function labelLineIsUi(line){
+  var f = fold(line);
+  if (!f) return false;
+  if (/^(producer|vintage|wine name|flavours|flavors|your rating|qty|quantity|price|notes|wishlist|cellar|tonight|more|scan|4g|5g|lte|wifi)$/.test(f))
+    return true;
+  return LABEL_UI_PHRASES.some(function(p){ return hasPhrase(f, p); });
+}
+/* A wine name is a name, not a sentence: many words held together
+   by function words ("...makes the bottle easy to spot later")
+   is prose — help text or a web-page title — not a label. */
+function wineNameLooksLikeSentence(name){
+  var words = fold(name).split(" ").filter(Boolean);
+  if (words.length < 5) return false;
+  var func = {the:1,a:1,an:1,to:1,of:1,and:1,or:1,is:1,are:1,
+    makes:1,make:1,easy:1,later:1,also:1,can:1,your:1,you:1,
+    tap:1,photo:1,please:1,before:1,after:1,with:1,for:1,this:1,
+    that:1,it:1,its:1,will:1,when:1,then:1,into:1,from:1};
+  var n = words.filter(function(w){ return func[w]; }).length;
+  return (words.length >= 8 && n >= 2) ||
+    (words.length >= 7 && n >= 3) ||
+    (words.length >= 5 && n >= 4);
+}
+function producerLooksLikeUi(producer){
+  var f = fold(producer);
+  if (!f) return false;
+  if (labelLineIsUi(producer)) return true;
+  var words = f.split(" ");
+  return words.length <= 4 &&
+    /^(take|remove|add|scan|choose|select|tap|look|search|finding|pulled|check|type|save|edit|open|close)$/.test(words[0]) &&
+    words.slice(1).some(function(w){
+      return /^(photo|image|wine|bottle|label|name|producer|it|up|in|the|a)$/.test(w);
+    });
+}
+/* The identity gate for auto-fill, lookup and image search: UI
+   text or a sentence must never be searched or have details and
+   an "official image" attached to it. Fragment identities built
+   from grape/region/reserva pass this by construction. */
+function identityPlausibleForLookup(identity){
+  if (!identity || !identity.name) return false;
+  if (labelLineIsUi(identity.name) || labelLineIsUi(identity.producer))
+    return false;
+  if (wineNameLooksLikeSentence(identity.name)) return false;
+  if (producerLooksLikeUi(identity.producer)) return false;
+  return true;
+}
 function labelReadPlausible(parsed, meta){
   if (!parsed || !parsed.name) return false;
+  if (labelLineIsUi(parsed.name) || labelLineIsUi(parsed.producer))
+    return false;
+  if (wineNameLooksLikeSentence(parsed.name)) return false;
+  if (producerLooksLikeUi(parsed.producer)) return false;
   var nameWords = String(parsed.name).split(/\s+/).filter(ocrWordIsReal);
   if (!nameWords.length) return false;
   var prodWords = String(parsed.producer || "").split(/\s+/).filter(ocrWordIsReal);
@@ -3643,7 +3722,13 @@ function correctLabelText(text){
   return { text: out, corrections: corrections };
 }
 function parseLabelText(text, meta){
-  var corrected = correctLabelText(String(text||""));
+  var rawLines = String(text||"").split(/\n+/);
+  var uiLineCount0 = rawLines.filter(function(l){
+    return labelLineIsUi(l);
+  }).length;
+  var corrected = correctLabelText(rawLines.filter(function(l){
+    return !labelLineIsUi(l);
+  }).join("\n"));
   var raw = corrected.text;
   var lines = raw.split(/\n+/).map(function(s){
     return cleanText(s.replace(/[|•·]/g," "));
@@ -3651,6 +3736,9 @@ function parseLabelText(text, meta){
     return s.length > 1 && /[A-Za-zÀ-ÿ]/.test(s) &&
       (s.replace(/[^A-Za-zÀ-ÿ]/g,"").length / Math.max(1,s.length)) > 0.45;
   });
+  var uiLineCount = uiLineCount0 + lines.filter(function(l){
+    return labelLineIsUi(l);
+  }).length;
   var seen = {}, uniq = [];
   lines.forEach(function(l){ var k = fold(l); if (!seen[k]){ seen[k]=1; uniq.push(l); } });
   lines = uniq.slice(0, 12);
@@ -3701,6 +3789,14 @@ function parseLabelText(text, meta){
     o.score = labelLineScore(o.line);
     return o;
   }).filter(function(o){ return o.score >= 2; })
+  .filter(function(o){
+    /* App/browser UI lines and prose sentences are not label
+       text, however confidently they read. */
+    if (labelLineIsUi(o.line) || labelLineIsUi(o.raw || "")) return false;
+    if (wineNameLooksLikeSentence(o.line) &&
+        !grapesInText(o.line).length) return false;
+    return true;
+  })
   .filter(function(o){
     /* A lone 3-letter token that is not wine vocabulary ("ail" from
        a curved dark label) is a fragment, not a name or producer. */
@@ -3897,7 +3993,7 @@ function parseLabelText(text, meta){
      may still be shown, but it must not stop the extra OCR passes:
      the garbled Estevez read was "plausible" and stopped the scan
      before the band pass that would have read it cleanly. */
-  var suspicious = corrected.corrections > 0;
+  var suspicious = corrected.corrections > 0 || uiLineCount > 0;
   if (!suspicious && producer && wordConf){
     var pToks = fold(producer).split(" ").filter(Boolean);
     if (pToks.length && pToks.every(function(t){
@@ -3910,6 +4006,7 @@ function parseLabelText(text, meta){
     country: country || "",
     grapes: grapes.join(", "), style: style || "", nameScore: nameScore,
     corrections: corrected.corrections, suspicious: suspicious,
+    uiChrome: uiLineCount, screenshotLike: uiLineCount >= 2,
     lines: scored.map(function(o){ return o.line; })
   };
 }
@@ -3924,7 +4021,8 @@ function labelFragmentIdentity(parsed){
   if (!parsed) return null;
   var linesText = (parsed.lines || []).join(" ");
   var reserva = /\b(reser\w*|riserva|gran reserva|crianza)\b/i
-    .test(linesText + " " + (parsed.name || ""));
+    .test(linesText + " " +
+      (identityPlausibleForLookup(parsed) ? (parsed.name || "") : ""));
   var signals = 0;
   if (parsed.region) signals++;
   if (parsed.grapes) signals++;
@@ -3947,7 +4045,8 @@ function labelFragmentIdentity(parsed){
     parsed.vintage, "wine"]);
   addQuery([reserva ? "Reserva" : "", regionPhrase, parsed.grapes,
     parsed.vintage, "wine"]);
-  addQuery([linesText, parsed.vintage, "wine"]);
+  if (linesText.split(/\s+/).filter(Boolean).length <= 6)
+    addQuery([linesText, parsed.vintage, "wine"]);
   addQuery([parsed.grapes, parsed.region, parsed.vintage, "wine"]);
   return {
     name: nameParts.join(" "), producer: "",
@@ -4561,25 +4660,55 @@ function scoreImageCandidate(c, identity){
   var altHits = nameTokens.filter(function(t){ return hasPhrase(altFold, t); }).length;
   var urlHits = nameTokens.filter(function(t){ return hasPhrase(urlFold, t); }).length;
   var bottleWord = /\b(bottle|packshot|product)\b/.test(hay);
-  /* Image-search results must prove identity in their title: the producer,
-     or at least two name words, or a name word plus the grape. A lone
-     "Malbec" title could be anyone's bottle. */
-  if (c.kind === "imagesearch"){
-    var producerHit = tokens(identity.producer).some(function(t){
-      return hasPhrase(altFold, t) || hasPhrase(urlFold, t);
+  /* Identity evidence must be DISTINCTIVE. Generic words — photo,
+     label, bottle, easy, remove, take — once counted as name hits,
+     so a cleaning-wipe image from takeoffwipe.com ("remove wine
+     labels easily") passed as the official bottle shot for a scan
+     whose name was app UI text. Now: the producer, or distinctive
+     name words, must appear in the title/URL/host; when the
+     producer is known, an image from an unrelated host must name
+     the producer. No confident image means no image. */
+  var genericImg = {photo:1,label:1,bottle:1,easy:1,remove:1,take:1,
+    wine:1,wines:1,red:1,white:1,rose:1,estate:1,selected:1,
+    specially:1,gran:1};
+  var distinctive = nameTokens.filter(function(t){ return !genericImg[t]; });
+  var distinctiveAltHits = distinctive.filter(function(t){
+    return hasPhrase(altFold, t); }).length;
+  var distinctiveUrlHits = distinctive.filter(function(t){
+    return hasPhrase(urlFold, t); }).length;
+  var distinctiveHits = distinctive.filter(function(t){
+    return hasPhrase(altFold, t) || hasPhrase(urlFold, t); }).length;
+  var producerTokensImg = tokens(identity.producer).filter(function(t){
+    return !genericImg[t]; });
+  var hostText = (hostOf(c.page.url) + " " + hostOf(c.url))
+    .replace(/[^a-z0-9]/g, "");
+  var producerHit = producerTokensImg.some(function(t){
+    return hasPhrase(hay, t) || hostText.indexOf(t) !== -1;
+  });
+  var grapeHit = knownGrapes.some(function(g){ return hasPhrase(hay, g); });
+  var pageHost = hostOf(c.page.url), imgHost = hostOf(c.url);
+  var trustedHost = isProducerHost(c.page.url, identity) ||
+    isProducerHost(c.url, identity) ||
+    BOTTLE_HOSTS.some(function(h){
+      return pageHost === h || pageHost.slice(-h.length - 1) === "." + h ||
+        imgHost === h || imgHost.slice(-h.length - 1) === "." + h;
     });
-    var grapeHit = knownGrapes.some(function(g){ return hasPhrase(hay, g); });
-    if (!producerHit && altHits + urlHits < 2 && !(altHits + urlHits >= 1 && grapeHit))
-      return -1;
-    if (knownGrapes.length && !grapeHit && altHits < 2) return -1;
-  }
-  /* No identity evidence at all (a generic vineyard photo on the producer
-     page, say) is not this wine's bottle, however official the page is. */
-  if (!altHits && !urlHits && c.kind === "page" && !bottleWord) return -1;
+  if (!distinctive.length && !producerTokensImg.length) return -1;
+  /* An og/JSON-LD image on a trusted exact-product page may have an
+     opaque file name; that page match is its identity evidence. */
+  var exactPageImage = (c.kind === "og" || c.kind === "jsonld") &&
+    trustedHost && (c.pageScore || 0) >= 20;
+  if (!producerHit && !distinctiveHits && !exactPageImage) return -1;
+  if (producerTokensImg.length && !producerHit && !trustedHost)
+    return -1;
+  if (!producerTokensImg.length && !trustedHost && distinctiveHits < 2 &&
+      !(distinctiveHits >= 1 && grapeHit)) return -1;
+  if (c.kind === "imagesearch" && knownGrapes.length && !grapeHit &&
+      distinctiveHits < 2 && !producerHit) return -1;
   var score = Math.min(30, (c.pageScore || 0) * 0.5);
   if (isProducerHost(c.page.url, identity)) score += 18;
   if (tokens(identity.producer).some(function(t){ return hasPhrase(hay, t); })) score += 14;
-  score += altHits * 14 + urlHits * 8;
+  score += distinctiveAltHits * 14 + distinctiveUrlHits * 8;
   if (knownGrapes.some(function(g){ return hasPhrase(hay, g); })) score += 16;
   if (bottleWord) score += 14;
   /* A label close-up is a last resort, not the bottle shot asked for. */
@@ -4603,7 +4732,7 @@ function scoreImageCandidate(c, identity){
   if (dim){
     var dw = +dim[1], dh = +dim[2];
     if (dh > dw * 1.3) score += 20;
-    else if (dw > dh * 1.5) score -= 40;
+    else if (dw > dh * 1.3) score -= 40;
     else score += 6;
     if (Math.max(dw, dh) < 250) score -= 18;
     else if (Math.max(dw, dh) >= 500) score += 8;
@@ -4647,7 +4776,7 @@ function blobToBottlePhoto(blob){
       try {
         /* A bottle shot is portrait or square and big enough to read;
            wide banners and thumbnails are not it, whatever the page said. */
-        if (w < 100 || h < 140 || w / h > 2.2 || h / w > 6) throw new Error("shape");
+        if (w < 100 || h < 140 || w / h > 2.0 || h / w > 6) throw new Error("shape");
         var out = shrinkImage(img, w, h, 900, 0.8);
         URL.revokeObjectURL(url);
         resolve(out);
@@ -4860,6 +4989,9 @@ function braveImageCandidates(identity, query){
    image search itself could not be reached, so callers must not record
    "no image exists" and stop retrying. */
 function findBraveImageDetailed(identity, maxQueries, opts){
+  if (!identityPlausibleForLookup(identity))
+    return Promise.resolve({ official: null, searched: false,
+      candidateCount: 0 });
   var base = [identity.producer, identity.name].filter(Boolean).join(" ");
   var queries = [
     [base, identity.vintage, "bottle"].filter(Boolean).join(" "),
@@ -4901,6 +5033,13 @@ function identityKey(id){
 }
 function lookupWine(identity, opts){
   opts = opts || {};
+  /* Never search UI text or a sentence, and never attach
+     details or an image to one. */
+  if (!identityPlausibleForLookup(identity))
+    return Promise.resolve({ fields: {}, facts: [], findings: [],
+      officialPhoto: null, officialSource: null,
+      officialSourceUrl: null, officialLabel: null,
+      lookupAt: todayISO(), resultCount: 0, implausible: true });
   var key = identityKey(identity);
   if (opts.force) delete lookupCache[key];
   if (lookupCache[key]) return Promise.resolve(lookupCache[key]);
@@ -5111,11 +5250,15 @@ function handleFormLabelRead(result, seq){
     }
     var frag = labelFragmentIdentity(parsed);
     if (frag){
-      paintFormPulled("The label only read in part — I could make out: " +
+      paintFormPulled((parsed.screenshotLike
+        ? "That looks like a screenshot of the app rather than the bottle, but I could make out: "
+        : "The label only read in part — I could make out: ") +
         frag.fragmentLines.join(" · ") + ". Searching with that…");
       return runFormLookup(false, { identity: frag, forcePicker: true });
     }
-    paintFormPulled("The label didn't read clearly" + (parsed.lines && parsed.lines.length ? " — I could make out: " + parsed.lines.slice(0, 3).join(" · ") + "." : ".") + " Type the name and producer, then tap Auto-fill from the web.");
+    paintFormPulled(parsed.screenshotLike
+      ? "That looks like a screenshot of the app rather than the bottle. Take or choose a photo of the label itself, or type the name and producer, then tap Auto-fill from the web."
+      : "The label didn't read clearly" + (parsed.lines && parsed.lines.length ? " — I could make out: " + parsed.lines.slice(0, 3).join(" · ") + "." : ".") + " Type the name and producer, then tap Auto-fill from the web.");
     return null;
   }
   ["name","producer","vintage","region","country","grapes"].forEach(function(k){
@@ -5130,8 +5273,25 @@ function handleFormLabelRead(result, seq){
 function setFormPhoto(d, ocr){
   formState.photo = d; paintFormPhoto();
   /* A fresh label photo on a blank form is read and looked up automatically,
-     just like the main Scan button. */
-  if ($("#wine-form").elements.name.value.trim()) return;
+     just like the main Scan button. A form holding UI nonsense from
+     a screenshot scan is treated as blank: the junk name/producer
+     and any image pulled for it are cleared and the new photo is
+     read, instead of the nonsense surviving because the name field
+     happened to be non-empty. */
+  var formEl = $("#wine-form");
+  if (formEl.elements.name.value.trim() &&
+      identityPlausibleForLookup(formIdentity())) return;
+  if (formEl.elements.name.value.trim()){
+    formEl.elements.name.value = "";
+    if (producerLooksLikeUi(formEl.elements.producer.value) ||
+        labelLineIsUi(formEl.elements.producer.value))
+      formEl.elements.producer.value = "";
+    formState.officialPhoto = null; formState.officialSource = null;
+    formState.officialSourceUrl = null; formState.officialLabel = null;
+    formState.facts = []; formState.findings = [];
+    formState.lookupKey = "";
+    paintFormPhoto();
+  }
   var seq = formState.lookupSeq;
   paintFormPulled("Reading the label…");
   readLabelText(ocr || d).then(function(result){
@@ -5245,6 +5405,12 @@ function attachLookupToSavedWine(lookup, identity){
 }
 function runFormLookupDirect(force, presetIdentity){
   var identity = presetIdentity || formIdentity();
+  if (identity.name && !identity.fragment &&
+      !identityPlausibleForLookup(identity)){
+    paintFormPulled("That name looks like app text rather than a wine, so I have not searched it. Correct the name and producer, then tap Auto-fill from the web.");
+    $("#wine-form").elements.name.focus();
+    return Promise.resolve(null);
+  }
   if (!identity.name){
     toast("Add the wine name first, then auto-fill.");
     $("#wine-form").elements.name.focus();
@@ -5485,6 +5651,11 @@ function resetShop(){
 }
 function runShopLookup(){
   var v = shopValues();
+  if (v.name && !identityPlausibleForLookup(v)){
+    paintShopPulled("That name looks like app text rather than a wine, so I have not searched it. Correct the name and producer, then tap Look it up.");
+    $("#shop-form").elements.name.focus();
+    return Promise.resolve(null);
+  }
   if (!v.name){
     toast("Type the wine name from the label first.");
     $("#shop-form").elements.name.focus();
@@ -5548,12 +5719,22 @@ function setShopPhoto(d, ocr){
     if (seq !== shopSeq) return;
     var parsed = parseLabelText(result.text, result);
     shopParsed = parsed;
+    var shopEl = $("#shop-form");
+    if (shopEl.elements.name.value.trim() &&
+        !identityPlausibleForLookup(shopValues())){
+      shopEl.elements.name.value = "";
+      if (producerLooksLikeUi(shopEl.elements.producer.value) ||
+          labelLineIsUi(shopEl.elements.producer.value))
+        shopEl.elements.producer.value = "";
+    }
     paintShop();
     applyOcrText(result.text, true);
     if (!labelReadPlausible(parsed, result)){
       var frag = labelFragmentIdentity(parsed);
       if (frag){
-        paintShopPulled("The label only read in part — I could make out: " +
+        paintShopPulled((parsed.screenshotLike
+          ? "That looks like a screenshot of the app rather than the bottle, but I could make out: "
+          : "The label only read in part — I could make out: ") +
           frag.fragmentLines.join(" · ") + ". Searching with that…");
         return findWineCandidates(frag).then(function(candidates){
           if (seq !== shopSeq) return null;
@@ -5581,7 +5762,9 @@ function setShopPhoto(d, ocr){
           });
         });
       }
-      paintShopPulled("The label didn't read clearly — tap the right lines above to set the name and producer, then tap Look it up.");
+      paintShopPulled(parsed.screenshotLike
+        ? "That looks like a screenshot of the app rather than the bottle. Take or choose a photo of the label itself, or type the name and producer, then tap Look it up."
+        : "The label didn't read clearly — tap the right lines above to set the name and producer, then tap Look it up.");
       return;
     }
     var f = $("#shop-form");
@@ -5657,7 +5840,8 @@ function showOcrLines(lines, note){
 }
 function applyOcrText(text, quiet){
   var lines = String(text||"").split(/\n+/).map(function(s){return s.trim();})
-    .filter(function(s){ return s.length>2 && /[A-Za-zÀ-ÿ]/.test(s); });
+    .filter(function(s){ return s.length>2 && /[A-Za-zÀ-ÿ]/.test(s) &&
+      !labelLineIsUi(s); });
   var year = String(text||"").match(/\b(19|20)\d{2}\b/);
   if (year && !$("#shop-form").elements.vintage.value) $("#shop-form").elements.vintage.value = year[0];
   paintShop();
@@ -7872,6 +8056,7 @@ function webSuggestionFromTitle(title, qTokens){
     .replace(/\s+wine$/i, "")
     .replace(/\s+/g, " ").replace(/[\s,;:–—-]+$/, "").trim();
   if (t.length < 4 || t.length > 64 || t.split(" ").length < 2) return null;
+  if (labelLineIsUi(t) || wineNameLooksLikeSentence(t)) return null;
   if (/\b(review|reviews|rating|ratings|shop|store|delivery|case of)\b/i.test(t)) return null;
   var words = fold(t).split(" ").filter(Boolean);
   var hits = qTokens.filter(function(tok){
@@ -9264,6 +9449,12 @@ function runFormLookup(force, opts){
   opts = opts || {};
   var mySeq = ++formLookupSeq;
   var identity = opts.identity || formIdentity();
+  if (identity.name && !identity.fragment &&
+      !identityPlausibleForLookup(identity)){
+    paintFormPulled("That name looks like app text rather than a wine, so I have not searched it. Correct the name and producer, then tap Auto-fill from the web.");
+    $("#wine-form").elements.name.focus();
+    return Promise.resolve(null);
+  }
   if (!identity.name){
     toast("Add the wine name first, then auto-fill.");
     $("#wine-form").elements.name.focus();
