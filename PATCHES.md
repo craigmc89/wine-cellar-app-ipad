@@ -614,3 +614,40 @@ scores Errazuriz 4.6s then 10ms; drinkers 1.5s then 6ms; invented
 barcode correctly not-found; Jam Shed barcode 0.5s. Remaining limit:
 anonymous Jina/Brave per-IP rate limits (429s observed under load);
 a free JINA_API_KEY set in both Vercel projects would raise them.
+## Label OCR accuracy (14 Dec 2026, Estevez misread)
+
+Craig scanned Estevez Pinot Noir Reserva, Valle de Casablanca 2025
+and got producer "Frees", name "Pinot Nor Reserva Valle de Cas".
+Root causes: the 2.2MP prep cap downscaled a 12MP phone photo 2.4x,
+shrinking small label print below OCR legibility; and the speed
+round's parse-based early stop accepted the garbled-but-plausible
+first pass (a vintage was found), so the band-crop pass — which
+reads small-in-frame bottles far better — never ran. Also
+relevance() rejected every search result when the garbled producer
+was absent, poisoning the lookup.
+
+Fixes (`scripts/patch-ocr-accuracy.py`, both apps): prep cap raised
+to 4.6MP + high-quality smoothing; pass order whole -> band ->
+whole-Otsu -> band-Otsu; early stop only on a clean parse (plausible
++ vintage/grape/region + no corrections/suspicious tokens, thin
+grape-only parses never stop); OCR token post-correction against
+grape/region/label vocabulary (NOR->NOIR, CAS->CASABLANCA in valley
+context; producer names like Baron/Prima/Catena untouched);
+merged-lines parse candidate across passes; region alias phrases
+stripped from the name (bare Frascati/Chianti/Rioja kept); producer
+miss is a relevance penalty, not a rejection, when the name matches;
+producer-free candidate queries (name+vintage, grape+region+vintage)
+and lookup second query drops the producer.
+
+Verified: parser harness reproduces Craig's exact garbled parse
+before (plausible, would early-stop) and after (Pinot Noir Reserva,
+Casablanca Valley, Pinot Noir, corrections=2, suspicious=true so
+extra passes run); 12 parser cases pass incl. Prima Luna, Errazuriz,
+Baron de Ley, San Marzano, gibberish rejected. Real tesseract.js
+A/B on synthetic small-in-frame labels: whole-photo passes garble/
+drop text, band pass reads Estevez/Errazuriz/Prima Luna cleanly.
+Relevance: Estevez result vs garbled producer now scores 9 (was -1).
+Remaining limits: a producer garbled beyond vocabulary recognition
+("Frees") can only be fixed by a better OCR pass or Craig editing
+it — search now succeeds despite it; curved-label truncation of
+non-vocabulary words remains possible.

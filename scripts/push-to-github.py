@@ -78,6 +78,7 @@ FILES = [
     "scripts/patch-notebook.py",
     "scripts/patch-drinkers.py",
     "scripts/patch-labelscan.py",
+    "scripts/patch-ocr-accuracy.py",
     "scripts/patch-ipad.py",
     "scripts/snippets/barcode-sheet.html",
     "scripts/snippets/barcode.js",

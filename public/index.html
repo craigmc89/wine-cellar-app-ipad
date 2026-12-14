@@ -2931,7 +2931,7 @@ function regionInText(text){
       }
     });
   });
-  return best ? { region: best[0], country: best[1] } : null;
+  return best ? { region: best[0], country: best[1], alias: best[2] || best[0] } : null;
 }
 function countryInText(text){
   var f = fold(text);
@@ -3057,14 +3057,20 @@ function prepOcrImage(img, crop, mode){
     }
     if (!sw || !sh) return null;
     /* Aim for ~1400px wide, but cap total pixels: a tall screenshot
-       upscaled width-only became a 4.3MP interpolated PNG with no
-       extra information, just slower OCR. */
+       upscaled width-only became a huge interpolated PNG with no
+       extra information, just slower OCR. The cap is 4.6MP, not
+       2.2MP: at 2.2MP a 12MP phone photo was downscaled 2.4x and
+       small label print (producer line, region line) fell below
+       OCR legibility — ESTEVEZ read as "Frees", CASABLANCA as "Cas"
+       (14 Dec 2026). */
     var scale = Math.max(1, 1400 / sw);
-    scale = Math.min(scale, Math.sqrt(2200000 / (sw * sh)));
+    scale = Math.min(scale, Math.sqrt(4600000 / (sw * sh)));
     if (scale < 0.35) scale = 0.35;
     var c = document.createElement("canvas");
     c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
     var ctx = c.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
     var data = ctx.getImageData(0, 0, c.width, c.height), d = data.data;
@@ -3144,9 +3150,10 @@ function scoreOcrPass(res){
    highConfWords, realWords, words}; confidence is the mean confidence
    of the real words in the winning pass. */
 function readLabelMultiPass(img, photo){
-  var best = null;
+  var best = null, allPasses = [];
   function consider(res){
     if (!res) return null;
+    allPasses.push(res);
     var s = scoreOcrPass(res);
     if (!best || s.score > best.score.score) best = { res: res, score: s };
     return s;
@@ -3162,18 +3169,52 @@ function readLabelMultiPass(img, photo){
       return null;
     });
   }
-  function parseStrongEnough(){
-    if (!best) return false;
+  /* Early stop only on a CLEAN parse: plausible, with vintage/grape/
+     region, and no vocabulary corrections or low-confidence producer.
+     The old bar (plausible + vintage) accepted "Frees / Pinot Nor
+     Reserva Valle de Cas 2025" and never ran the band pass. */
+  function parseCleanEnough(){
+    if (!best) return null;
     try {
       var meta = { confidence: best.score.avgConf, highConfWords: best.score.highConfWords, words: best.res.words };
       var parsed = parseLabelText(best.res.text, meta);
-      return labelReadPlausible(parsed, meta) &&
-        !!(parsed.vintage || parsed.grapes || parsed.region);
-    } catch(e){ return false; }
+      return (labelReadPlausible(parsed, meta) && !parsed.suspicious &&
+        !!(parsed.vintage || parsed.grapes || parsed.region)) ? parsed : null;
+    } catch(e){ return null; }
+  }
+  function parseQuality(parsed, meta){
+    if (!parsed || !parsed.name) return -1;
+    var q = (labelReadPlausible(parsed, meta) ? 100 : 0) +
+      (parsed.nameScore || 0) +
+      (parsed.grapes ? 10 : 0) + (parsed.region ? 10 : 0) +
+      (parsed.vintage ? 5 : 0) + (parsed.producer ? 5 : 0) -
+      (parsed.corrections || 0) * 8 - (parsed.suspicious ? 15 : 0);
+    return q;
   }
   function finish(){
     var res = best ? best.res : { text: "", words: [] };
     var s = best ? best.score : { score: 0, realWords: 0, highConfWords: 0, vocab: 0, avgConf: 0 };
+    /* Merged candidate: unique lines from every pass. One pass may
+       read the producer, another the name/region; the union parse
+       wins only when it is measurably better than the best pass. */
+    if (allPasses.length > 1){
+      try {
+        var seenLine = {}, mergedLines = [], mergedWords = [];
+        allPasses.forEach(function(p){
+          String(p.text || "").split("\n").forEach(function(l){
+            var k = fold(l);
+            if (k && !seenLine[k]){ seenLine[k] = 1; mergedLines.push(l); }
+          });
+          (p.words || []).forEach(function(w){ mergedWords.push(w); });
+        });
+        var meta = { confidence: s.avgConf, highConfWords: s.highConfWords, words: res.words };
+        var mergedMeta = { confidence: s.avgConf, highConfWords: s.highConfWords, words: mergedWords };
+        var bestQ = parseQuality(parseLabelText(res.text, meta), meta);
+        var mergedText = mergedLines.join("\n");
+        var mergedQ = parseQuality(parseLabelText(mergedText, mergedMeta), mergedMeta);
+        if (mergedQ > bestQ) res = { text: mergedText, words: mergedWords };
+      } catch(e){}
+    }
     var real = (res.words || []).filter(function(w){
       return (+w.confidence || 0) >= 30 && ocrWordIsReal(w.text);
     });
@@ -3183,24 +3224,35 @@ function readLabelMultiPass(img, photo){
     return { text: res.text, confidence: avg,
       highConfWords: s.highConfWords, realWords: s.realWords, words: res.words || [] };
   }
-  var std = prepOcrImage(img, null) || photo;
   function isStrong(s){
-    return s && s.realWords >= 5 && s.vocab >= 2 && s.avgConf >= 75;
+    if (!s || s.avgConf < 75) return false;
+    var parsed = parseCleanEnough();
+    if (!parsed) return false;
+    /* A clean, complete parse stops early even with few words
+       (Prima Luna/Frascati is three); a thin parse (grape only, no
+       producer) never does, however confident. */
+    return (s.realWords >= 5 && s.vocab >= 2) ||
+      (s.realWords >= 4 && s.vocab >= 3 && !!parsed.producer) ||
+      (s.realWords >= 3 && s.vocab >= 2 && !!parsed.producer && !!parsed.region);
   }
+  /* Pass order: whole photo, then the bottle band (x 0.15-0.85,
+     y 0.20-0.95, PSM 11) — the band reads small-in-frame bottles
+     far better because the label fills more of the frame — then
+     Otsu variants of each. A clean read stops early; anything
+     suspicious earns all four passes. */
+  var std = prepOcrImage(img, null) || photo;
   return pass(std, 6).then(function(){
-    if (isStrong(best ? best.score : null) || parseStrongEnough()) return null; /* clean label: one pass is enough */
+    if (isStrong(best ? best.score : null)) return null;
+    var band = prepOcrImage(img, [0.15, 0.85, 0.20, 0.95]) || photo;
+    return pass(band, 11);
+  }).then(function(){
+    if (isStrong(best ? best.score : null)) return null;
     var otsu = prepOcrImage(img, null, "otsu") || photo;
     return pass(otsu, 6);
   }).then(function(){
-    var s = best ? best.score : null;
-    /* Only skip the band-crop pass on a genuinely strong read — five
-       confident real words, wine vocabulary, high mean confidence.
-       A merely passable read (four words, one vocabulary hit) still
-       earns the third pass: on the Prima Luna label that pass is
-       worth far more than the first two. */
-    if (isStrong(s) || parseStrongEnough()) return null;
-    var band = prepOcrImage(img, [0.15, 0.85, 0.20, 0.95]) || photo;
-    return pass(band, 11);
+    if (isStrong(best ? best.score : null)) return null;
+    var bandOtsu = prepOcrImage(img, [0.15, 0.85, 0.20, 0.95], "otsu") || photo;
+    return pass(bandOtsu, 11);
   }).then(finish);
 }
 function readLabelText(photo, opts){
@@ -3319,8 +3371,85 @@ function labelReadPlausible(parsed, meta){
    on it. The web lookup fills the rest. `meta` is the multi-pass result
    ({confidence, highConfWords, words}); without it the text-only checks
    still apply. */
+
+/* OCR post-correction against the wine vocabulary Craig's labels
+   actually use. Tesseract on a dark, curved label drops/merges
+   letters: NOIR -> NOR, CASABLANCA -> CAS (label wrap truncation).
+   A token is corrected only when it is not already vocabulary and
+   exactly one vocabulary word is within edit distance 1 (2 for
+   long words), or it is a unique long prefix of a grape/region word
+   in a valley context ("VALLE DE CAS"). Producer names survive:
+   "Baron", "Prima", "Catena", "Estevez" have no near vocabulary
+   neighbour. Returns {text, corrections}. */
+var LABEL_WORDS = ("reserva reserve gran crianza estate valle valley specially selected " +
+  "old vines single vineyard barrel oak cuvee prestige brut sec doux blanc blanco " +
+  "bianco rouge tinto rosso rose rosado vieilles vignes chateau domaine bodega bodegas " +
+  "vina quinta tenuta cantina weingut clos castello fattoria podere mas superiore " +
+  "classico riserva vendemmia annata cosecha crianza roble joven semiseco dulce").split(" ");
+var labelVocabCache = null;
+function labelVocab(){
+  if (labelVocabCache) return labelVocabCache;
+  var all = {}, grapeRegion = {};
+  function add(words, target){
+    String(words).split(/[^A-Za-zÀ-ÿ]+/).forEach(function(w){
+      var f = fold(w); if (f.length >= 3) target[f] = w;
+    });
+  }
+  GRAPES.forEach(function(g){ add(g[0], all); add(g[0], grapeRegion); });
+  REGIONS.forEach(function(r){ add(r[0], all); add(r[0], grapeRegion);
+    if (r[2]){ add(r[2], all); add(r[2], grapeRegion); } });
+  COUNTRIES.forEach(function(c){ add(c[0], all); });
+  LABEL_WORDS.forEach(function(w){ all[fold(w)] = w; });
+  labelVocabCache = { all: all, grapeRegion: grapeRegion };
+  return labelVocabCache;
+}
+function correctLabelText(text){
+  var vocab = labelVocab(), corrections = 0;
+  var out = String(text || "").split("\n").map(function(line){
+    var toks = line.split(/(\s+)/);
+    var words = toks.filter(function(t){ return /\S/.test(t); });
+    var wi = -1;
+    return toks.map(function(tok){
+      if (!/\S/.test(tok)) return tok;
+      wi++;
+      var m = tok.match(/^([^A-Za-zÀ-ÿ]*)([A-Za-zÀ-ÿ]+)([^A-Za-zÀ-ÿ]*)$/);
+      if (!m) return tok;
+      var core = m[2], f = fold(core);
+      if (f.length < 3 || vocab.all[f]) return tok;
+      var fixed = null;
+      /* Truncation: unique long grape/region word this token starts,
+         in a valley line or when the token itself is long. */
+      if (/\b(valle|valley)\b/i.test(line) || f.length >= 5){
+        var pref = Object.keys(vocab.grapeRegion).filter(function(w){
+          return w.length >= f.length + 3 && w.length >= 8 &&
+            w.indexOf(f) === 0;
+        });
+        if (pref.length === 1) fixed = vocab.grapeRegion[pref[0]];
+      }
+      if (!fixed){
+        var allowed = f.length >= 7 ? 2 : 1, bestD = 99, bestW = null, tie = false;
+        Object.keys(vocab.all).forEach(function(w){
+          if (Math.abs(w.length - f.length) > allowed) return;
+          var d = editDistance(f, w);
+          if (d < bestD){ bestD = d; bestW = w; tie = false; }
+          else if (d === bestD) tie = true;
+        });
+        if (bestW && bestD <= allowed && !tie) fixed = vocab.all[bestW];
+      }
+      if (!fixed) return tok;
+      corrections++;
+      var letters = core.replace(/[^A-Za-zÀ-ÿ]/g, "");
+      var upper = letters.replace(/[^A-ZÀ-Þ]/g, "").length;
+      var styled = (letters.length && upper / letters.length > 0.8)
+        ? fixed.toUpperCase() : fixed;
+      return m[1] + styled + m[3];
+    }).join("");
+  }).join("\n");
+  return { text: out, corrections: corrections };
+}
 function parseLabelText(text, meta){
-  var raw = String(text||"");
+  var corrected = correctLabelText(String(text||""));
+  var raw = corrected.text;
   var lines = raw.split(/\n+/).map(function(s){
     return cleanText(s.replace(/[|•·]/g," "));
   }).filter(function(s){
@@ -3409,8 +3538,15 @@ function parseLabelText(text, meta){
     var out = o.line;
     if (vintage) out = out.replace(new RegExp("\\b"+vintage+"\\b"), " ");
     if (regionHit && idx > 0 && fold(out) !== fold(regionHit.region)){
-      var stripped = out.replace(
-        new RegExp(regionHit.region.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"), "i"), " ");
+      var forms = [regionHit.region, regionHit.alias,
+        "valle de " + (regionHit.alias || ""), "valley of " + (regionHit.alias || ""),
+        (regionHit.alias || "") + " valley"];
+      var stripped = out;
+      forms.forEach(function(form){
+        if (form && fold(form).length > 3)
+          stripped = stripped.replace(new RegExp(
+            form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), " ");
+      });
       if (cleanText(stripped).split(" ").length >= 2) out = stripped;
     }
     return { line: cleanText(out.replace(/\s*[-–—,]\s*$/,"")), raw: o.raw, score: o.score };
@@ -3450,13 +3586,31 @@ function parseLabelText(text, meta){
        line left. FRASCATI is both the region and the wine's name, so
        dropping it would leave the wine nameless. */
     var nameObjs = nameLines.filter(function(o){
-      if (regionHit && fold(o.line) === fold(regionHit.region)) return false;
+      if (regionHit && (fold(o.line) === fold(regionHit.region) ||
+          fold(o.line) === fold(regionHit.alias || "") ||
+          fold(o.line) === fold("valle de " + (regionHit.alias || "")) ||
+          fold(o.line) === fold((regionHit.alias || "") + " valley")))
+        return false;
       if (country && fold(o.line) === fold(country)) return false;
       return true;
     });
     if (nameObjs.length) nameLines = nameObjs;
     name = nameLines.map(function(o){ return o.line; }).join(" ") || cands[0].line;
     if (fold(name) === fold(producer)){ name = producer; nameLines = [cands[0]]; }
+  }
+  if (regionHit){
+    var nameForms = ["valle de " + (regionHit.alias || ""),
+      "valley of " + (regionHit.alias || ""),
+      (regionHit.alias || "") + " valley", "valle de", "valley of"];
+    /* Multi-word region names only: bare "Frascati"/"Chianti"/"Rioja"
+       are part of the wine's name, never stripped. */
+    if (regionHit.region.indexOf(" ") !== -1) nameForms.push(regionHit.region);
+    nameForms.forEach(function(form){
+      if (form && fold(form).length > 3)
+        name = name.replace(new RegExp("\\b" +
+          form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i"), " ");
+    });
+    name = cleanText(name);
   }
   /* A one-word generic line ("WINE", "VIN") never belongs in the name. */
   var nameParts = name.split(/\s+/).filter(function(w){
@@ -3471,10 +3625,22 @@ function parseLabelText(text, meta){
     if (lines.some(function(l){ return grapes.some(function(g){ return fold(l) === fold(g); }); }))
       name = cleanText(name + " " + grapes.join(" "));
   }
+  /* Suspicious = the read needed vocabulary correction, or the
+     producer token was read with low confidence. A suspicious parse
+     may still be shown, but it must not stop the extra OCR passes:
+     the garbled Estevez read was "plausible" and stopped the scan
+     before the band pass that would have read it cleanly. */
+  var suspicious = corrected.corrections > 0;
+  if (!suspicious && producer && wordConf){
+    var pToks = fold(producer).split(" ").filter(Boolean);
+    if (pToks.length && pToks.every(function(t){
+      return wordConf[t] != null && wordConf[t] < 60; })) suspicious = true;
+  }
   return {
     name: name, producer: producer, vintage: vintage,
     region: regionHit ? regionHit.region : "", country: country || "",
     grapes: grapes.join(", "), style: style || "", nameScore: nameScore,
+    corrections: corrected.corrections, suspicious: suspicious,
     lines: scored.map(function(o){ return o.line; })
   };
 }
@@ -3613,12 +3779,9 @@ function relevance(r, identity){
   var hay = fold(r.title + " " + r.snippet + " " + r.url);
   var producerTokens = tokens(identity.producer);
   var nameTokens = tokens(identity.name);
-  if (producerTokens.length){
-    var producerHit = producerTokens.some(function(t){
-      return hasPhrase(hay, t) || fuzzyWordIn(hay, t);
-    });
-    if (!producerHit) return -1;
-  }
+  var producerHit = !producerTokens.length || producerTokens.some(function(t){
+    return hasPhrase(hay, t) || fuzzyWordIn(hay, t);
+  });
   if (!nameTokens.length) return -1;
   var hits = nameTokens.filter(function(t){
     return hasPhrase(hay, t) || fuzzyWordIn(hay, t);
@@ -3636,7 +3799,13 @@ function relevance(r, identity){
   }
   if (hasPhrase(fold(r.title), "gran reserva") && !hasPhrase(fold(identity.name), "gran"))
     return -1;
-  var score = hits * 2 + (producerTokens.length ? 3 : 0);
+  /* A producer miss is a penalty, not a rejection, when the name
+     itself matches well: a garbled scanned producer ("Frees" for
+     Estevez) used to reject every result including the right wine.
+     With a weak name match the producer is still required. */
+  if (!producerHit && hits < Math.max(2, Math.ceil(nameTokens.length * 0.6)))
+    return -1;
+  var score = hits * 2 + (producerHit && producerTokens.length ? 3 : 0);
   if (identity.vintage && resultYears(r).indexOf(String(identity.vintage)) !== -1) score += 3;
   if (/cellartracker|vivino|decanter|wine-searcher|wine\.com/.test(r.url)) score += 1;
   return score;
@@ -4427,7 +4596,8 @@ function lookupWine(identity, opts){
   var queries = [
     (foldedBase && foldedBase !== base.toLowerCase() ? foldedBase : base)
       + " wine ratings tasting notes",
-    baseNoVintage + (identity.region ? " " + identity.region : "")
+    [identity.name, identity.vintage, identity.region]
+      .filter(Boolean).join(" ")
       + " grapes blend region alcohol serving temperature decant"
   ];
   var all = [], seenUrl = {};
@@ -8516,6 +8686,13 @@ function candidateQueries(identity){
   if (identity.region)
     queries.push([identity.name, identity.region, "wine"]
       .filter(Boolean).join(" "));
+  /* Producer-free phrasings: a garbled scanned producer must not
+     poison every query. */
+  queries.push([identity.name, identity.vintage, "wine"]
+    .filter(Boolean).join(" "));
+  if (identity.grapes)
+    queries.push([identity.grapes, identity.region, identity.vintage, "wine"]
+      .filter(Boolean).join(" "));
   var folded = fold(base);
   if (folded && folded !== base.toLowerCase())
     queries.push(folded + " wine");
@@ -8628,10 +8805,10 @@ function findWineCandidates(identity){
       });
     }).catch(function(){});
   }
-  return Promise.all(queries.slice(0, 2).map(runQuery)).then(function(){
-    /* A third phrasing only when the first two found little. */
-    if (queries.length > 2 && rankCandidates(identity, collected).length < 3)
-      return runQuery(queries[2]);
+  return Promise.all(queries.slice(0, 3).map(runQuery)).then(function(){
+    /* A fourth phrasing only when the first three found little. */
+    if (queries.length > 3 && rankCandidates(identity, collected).length < 3)
+      return runQuery(queries[3]);
     return null;
   }).then(function(){
     return rankCandidates(identity, collected);
