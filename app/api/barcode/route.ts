@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { searchWeb } from "../../../lib/search-server";
+import { cacheKey, getCached, setCached, TTL } from "../../../lib/search-cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -257,9 +258,15 @@ export async function POST(req: Request) {
     );
   }
 
+  const key = cacheKey("barcode", [code]);
+  const cached = await getCached<Record<string, unknown>>(key);
+  if (cached) return NextResponse.json({ ...cached, cached: true });
+
   const off = await lookupOpenFoodFacts(code);
   if (off.status === "wine") {
-    return NextResponse.json({ ok: true, code, ...off.hit });
+    const payload = { ok: true, code, ...off.hit };
+    await setCached(key, payload, TTL.barcodeSeconds);
+    return NextResponse.json(payload);
   }
   if (off.status === "not-wine") {
     return NextResponse.json({
@@ -273,12 +280,16 @@ export async function POST(req: Request) {
 
   const web = await lookupWebSearch(code);
   if (web) {
-    return NextResponse.json({ ok: true, code, ...web });
+    const payload = { ok: true, code, ...web };
+    await setCached(key, payload, TTL.barcodeSeconds);
+    return NextResponse.json(payload);
   }
-  return NextResponse.json({
+  const miss = {
     ok: false,
     code,
     reason: "not-found",
     message: "No wine found for barcode " + code + " — try scanning the label instead.",
-  });
+  };
+  await setCached(key, miss, TTL.barcodeMissSeconds);
+  return NextResponse.json(miss);
 }

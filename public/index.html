@@ -928,6 +928,29 @@
   .actions{grid-template-columns:repeat(3,1fr)}
   .grid{grid-template-columns:1fr 1fr 1fr}
 }
+  /* Match picker (smarter search): ranked candidate wines to tap. */
+  .match-sub{color:var(--dim);font-size:.92rem;margin:0 0 12px}
+  .match-list{display:flex;flex-direction:column;gap:8px}
+  .match-row{display:flex;gap:12px;align-items:center;width:100%;text-align:left;
+    background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:10px 12px;min-height:64px;cursor:pointer;font:inherit;color:inherit}
+  .match-row:hover{background:var(--surface-3)}
+  .match-row.best{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+  .match-thumb{width:44px;height:58px;flex:none;border-radius:6px;object-fit:contain;
+    background:#F7F4EE;border:1px solid var(--border)}
+  .match-thumb.mono{display:flex;align-items:center;justify-content:center;
+    font-family:var(--serif);font-size:1.05rem;font-weight:600;color:var(--accent)}
+  .match-main{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .match-name{font-family:var(--serif);font-size:1.08rem;font-weight:600;line-height:1.25}
+  .match-meta{color:var(--dim);font-size:.88rem}
+  .match-flag{color:#8a5a12;font-size:.85rem;font-weight:600}
+  .match-src{color:var(--dim);font-size:.8rem}
+  .match-row.best .match-src{color:var(--accent);font-weight:700}
+  .match-none{width:100%;margin-top:12px}
+  @media (min-width:768px){
+    .match-row{min-height:72px}
+    .match-thumb{width:52px;height:68px}
+  }
 </style>
 </head>
 <body>
@@ -1063,6 +1086,15 @@
     <div class="sheet">
       <div class="sheet-head"><h2 id="readd-title">Re-add a favourite</h2><button class="x" type="button" data-close aria-label="Close">✕</button></div>
       <div class="readd-list" id="readd-list" data-dynamic></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="ov-match" role="dialog" aria-modal="true" aria-labelledby="match-title">
+    <div class="sheet">
+      <div class="sheet-head"><h2 id="match-title">Which wine is it?</h2><button class="x" type="button" data-close aria-label="Close">✕</button></div>
+      <p class="match-sub" id="match-sub"></p>
+      <div class="match-list" id="match-list" data-dynamic></div>
+      <button class="btn match-none" id="match-none" type="button">None of these — enter manually</button>
     </div>
   </div>
 
@@ -1343,7 +1375,9 @@ var serverSyncPending = null;
 var serverSyncFails = 0;
 var serverSyncWarned = false;
 function buildServerEnvelope(){
-  var env = { savedAt: Date.now(), wines: wines };
+  var env = { savedAt: Date.now(), wines: wines,
+    tombstones: sanitizeTombstones(cellarTombstones),
+    aliases: sanitizeAliases(cellarAliases) };
   try {
     var rec = localStorage.getItem(REC_ENRICH_KEY);
     if (rec) env.recEnrichment = JSON.parse(rec);
@@ -1626,7 +1660,8 @@ function parseStored(raw){
     var parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (Array.isArray(parsed)) return { wines: parsed, savedAt: 0 };
     if (parsed && Array.isArray(parsed.wines))
-      return { wines: parsed.wines, savedAt: +parsed.savedAt || 0 };
+      return { wines: parsed.wines, savedAt: +parsed.savedAt || 0,
+        tombstones: parsed.tombstones, aliases: parsed.aliases };
   } catch(e){}
   return null;
 }
@@ -3257,6 +3292,31 @@ function parseBraveHtml(htmlText){
 }
 function delay(ms){ return new Promise(function(res){ setTimeout(res, ms); }); }
 function searchWeb(query){
+  /* Server search first: it is cached in Postgres (price queries
+     30 minutes, general search 6 hours — see lib/search-cache.ts),
+     so repeat lookups return fast and neither device hammers the
+     public search routes. Any failure falls back to the direct
+     DuckDuckGo/Brave route below, exactly as before. */
+  var ctl = ("AbortController" in window) ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function(){ ctl.abort(); }, 35000) : null;
+  return fetch("/api/search", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: query }),
+    signal: ctl ? ctl.signal : undefined
+  }).then(function(r){
+    if (timer) clearTimeout(timer);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(j){
+    if (j && Array.isArray(j.results) && j.results.length)
+      return j.results;
+    throw new Error("empty server search");
+  }).catch(function(){
+    if (timer) clearTimeout(timer);
+    return searchWebDirect(query);
+  });
+}
+function searchWebDirect(query){
   var ddg = "https://r.jina.ai/https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query);
   var brave = "https://proxy.cors.dev/https://search.brave.com/search?q=" +
     encodeURIComponent(query) + "&source=web&country=gb&search_lang=en";
@@ -3298,11 +3358,15 @@ function relevance(r, identity){
   var producerTokens = tokens(identity.producer);
   var nameTokens = tokens(identity.name);
   if (producerTokens.length){
-    var producerHit = producerTokens.some(function(t){ return hasPhrase(hay, t); });
+    var producerHit = producerTokens.some(function(t){
+      return hasPhrase(hay, t) || fuzzyWordIn(hay, t);
+    });
     if (!producerHit) return -1;
   }
   if (!nameTokens.length) return -1;
-  var hits = nameTokens.filter(function(t){ return hasPhrase(hay, t); }).length;
+  var hits = nameTokens.filter(function(t){
+    return hasPhrase(hay, t) || fuzzyWordIn(hay, t);
+  }).length;
   if (nameTokens.length === 1 && hits < 1) return -1;
   if (nameTokens.length > 1 && hits < Math.ceil(nameTokens.length / 2)) return -1;
   /* A different grape in the title is a different wine (Estate Chardonnay
@@ -4103,9 +4167,12 @@ function lookupWine(identity, opts){
   if (lookupCache[key]) return Promise.resolve(lookupCache[key]);
   var base = [identity.producer, identity.name, identity.vintage].filter(Boolean).join(" ");
   var baseNoVintage = [identity.producer, identity.name].filter(Boolean).join(" ");
+  var foldedBase = fold(base);
   var queries = [
-    base + " wine ratings tasting notes",
-    baseNoVintage + " grapes blend region alcohol serving temperature decant"
+    (foldedBase && foldedBase !== base.toLowerCase() ? foldedBase : base)
+      + " wine ratings tasting notes",
+    baseNoVintage + (identity.region ? " " + identity.region : "")
+      + " grapes blend region alcohol serving temperature decant"
   ];
   var all = [], seenUrl = {};
   function collect(results){
@@ -4418,8 +4485,8 @@ function attachLookupToSavedWine(lookup, identity){
       toast("Bottle image pulled in and saved for " + w.name + ".");
   });
 }
-function runFormLookup(force){
-  var identity = formIdentity();
+function runFormLookupDirect(force, presetIdentity){
+  var identity = presetIdentity || formIdentity();
   if (!identity.name){
     toast("Add the wine name first, then auto-fill.");
     $("#wine-form").elements.name.focus();
@@ -4551,6 +4618,7 @@ $("#wine-form").addEventListener("submit", function(e){
   } else if (formState.lookupAt){
     data.imageTriedAt = todayISO();
   }
+  learnAliasFromSave(data);
   var saveBtn = $("#form-save");
   saveBtn.disabled = true; saveBtn.textContent = "Saving…";
   var finish = function(ok, done){
@@ -5038,6 +5106,7 @@ function openDetail(id, keepOpen){
   $("#btn-edit").addEventListener("click", function(){ openForm(w); });
   $("#btn-delete").addEventListener("click", function(){
     askConfirm("Delete this wine?", "“"+w.name+"” and its tasting notes will be removed from your cellar. Export a backup first if you might want it back.", "Delete", function(){
+      recordTombstone(id);
       wines = wines.filter(function(x){ return x.id!==id; });
       save(); render(); closeOv("ov-detail"); toast("Deleted "+w.name+".");
     });
@@ -6968,6 +7037,7 @@ function suggestMatchScore(words, qTokens){
     for (var j = 0; j < words.length; j++){
       if (words[j].indexOf(t) === 0) best = Math.max(best, 2);
       else if (words[j].indexOf(t) !== -1) best = Math.max(best, 1);
+      else if (fuzzyTokenMatch(words[j], t)) best = Math.max(best, 1.5);
     }
     if (!best) return -1;
     score += best;
@@ -7127,7 +7197,7 @@ function pickSuggestion(item){
     if (item.vintage) f.elements.vintage.value = item.vintage;
     toast("Filled in from the web — check it, then the details pull in below.");
   }
-  runFormLookup();
+  runFormLookup(false, { skipPicker: true });
 }
 function updateSuggestions(){
   var input = $("#wine-form").elements.name;
@@ -7907,7 +7977,15 @@ function downloadBlob(blob, filename){
 }
 $("#btn-export").addEventListener("click", function(){
   if (!ensureReady()) return;
-  var payload = { app:"wine-cellar", version:1, exportedAt:new Date().toISOString(), wines:wines };
+  var payload = { app:"wine-cellar", version:2,
+    exportedAt:new Date().toISOString(), wines:wines,
+    tombstones:sanitizeTombstones(cellarTombstones),
+    aliases:sanitizeAliases(cellarAliases),
+    extras:buildServerEnvelope() };
+  delete payload.extras.wines;
+  delete payload.extras.tombstones;
+  delete payload.extras.aliases;
+  delete payload.extras.savedAt;
   downloadBlob(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}),
     "wine-cellar-backup-" + todayISO() + ".json");
   toast("Backup downloaded — keep it somewhere safe.");
@@ -7939,9 +8017,35 @@ $("#file-import").addEventListener("change", function(e){
       "Importing will replace the "+wines.length+" wine(s) in your cellar with the "+list.length+" in the backup file.",
       "Import", function(){
         var previous = wines;
+        var prevTombstones = cellarTombstones;
+        var prevAliases = cellarAliases;
         wines = list;
+        cellarTombstones = sanitizeTombstones(data.tombstones);
+        cellarAliases = sanitizeAliases(data.aliases);
+        if (data.extras && typeof data.extras === "object"){
+          serverExtras = {};
+          Object.keys(data.extras).forEach(function(k){
+            if (["savedAt","wines","tombstones","aliases",
+                 "recEnrichment","watchAuto","recDismissed"]
+                .indexOf(k) === -1)
+              serverExtras[k] = data.extras[k];
+          });
+          try {
+            if (data.extras.recEnrichment)
+              localStorage.setItem(REC_ENRICH_KEY,
+                JSON.stringify(data.extras.recEnrichment));
+            if (typeof data.extras.watchAuto === "boolean")
+              localStorage.setItem("wine-cellar-watch-auto",
+                data.extras.watchAuto ? "on" : "off");
+            if (data.extras.recDismissed)
+              localStorage.setItem("wine-cellar-rec-dismissed",
+                JSON.stringify(data.extras.recDismissed));
+          } catch(e){}
+        }
         save().then(function(ok){
-          if (!ok){ wines = previous; render(); return; }
+          if (!ok){ wines = previous;
+            cellarTombstones = prevTombstones;
+            cellarAliases = prevAliases; render(); return; }
           render(); toast("Backup imported — "+list.length+" wine(s) restored.");
         });
       });
@@ -7980,6 +8084,434 @@ function shrinkSavedPhotos(){
   chain.then(function(){ if (changed){ save(); render(); } });
 }
 
+/* ---------- smarter search: match picker, ranking, fuzzy, aliases,
+   deletion tombstones (14 Dec 2026, Craig's picks 1,2,3,4,7,8) ----------
+   Identifying a wine used to be silent: the app searched the web and
+   quietly took the best result, so a wrong producer or a substituted
+   vintage could slip in. Now, when a single wine is being identified
+   for adding/editing (manual Auto-fill, label scan, barcode), the top
+   candidate wines are ranked and shown in a match picker and Craig
+   taps the right one — one extra tap, far fewer wrong details. The
+   picker does not interrupt Scan in the shop, the wine-list scanner,
+   recommendations or the tonight picker, and picking from the
+   search-as-you-type suggestions skips it (he has already chosen).
+   Ranking searches several phrasings (producer+name+vintage,
+   name+region, accent-folded) and scores producer/name/vintage match,
+   flagging a candidate whose vintage differs or is unconfirmed
+   instead of substituting silently. Fuzzy token matching (edit
+   distance) means shorthand and misread labels still match, and when
+   Craig corrects a producer/name after a lookup the correction is
+   remembered as an alias, synced in the cellar envelope and applied
+   to future searches. Deleting a wine records a tombstone
+   (id + deletedAt, pruned after 90 days) in the same envelope;
+   merge-on-load respects tombstones so a deleted wine cannot
+   reappear from another device's older copy, while the union-merge
+   rescue for non-deleted wines is unchanged. Search itself now goes
+   through the server's cached /api/search first (see
+   lib/search-cache.ts for TTLs), falling back to the direct
+   DuckDuckGo/Brave route if the server search fails. */
+
+var cellarTombstones = []; /* [{id, deletedAt}] */
+var cellarAliases = [];    /* [{from, fromProducer, fromName, producer, name, at}] */
+var TOMBSTONE_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
+
+function sanitizeTombstones(list){
+  if (!Array.isArray(list)) return [];
+  var cutoff = Date.now() - TOMBSTONE_KEEP_MS, byId = {};
+  list.forEach(function(t){
+    if (!t || t.id == null || t.id === "") return;
+    var at = +t.deletedAt || 0;
+    if (!at || at < cutoff) return;
+    if (!byId[t.id] || byId[t.id] < at) byId[t.id] = at;
+  });
+  return Object.keys(byId).map(function(id){
+    return { id: id, deletedAt: byId[id] };
+  }).slice(-500);
+}
+function recordTombstone(id){
+  if (id == null || id === "") return;
+  cellarTombstones = sanitizeTombstones(
+    cellarTombstones.concat([{ id: id, deletedAt: Date.now() }]));
+}
+function sanitizeAliases(list){
+  if (!Array.isArray(list)) return [];
+  return list.filter(function(a){
+    return a && typeof a.from === "string" && a.from &&
+      typeof a.name === "string" && a.name;
+  }).slice(-100).map(function(a){
+    return { from: a.from.slice(0, 160),
+      fromProducer: String(a.fromProducer || "").slice(0, 80),
+      fromName: String(a.fromName || "").slice(0, 120),
+      producer: String(a.producer || "").slice(0, 80),
+      name: String(a.name).slice(0, 120),
+      at: +a.at || 0 };
+  });
+}
+function aliasKey(producer, name){
+  return fold([producer || "", name || ""].join(" "));
+}
+function learnAlias(fromIdentity, toIdentity){
+  if (!fromIdentity || !toIdentity || !toIdentity.name) return false;
+  var from = aliasKey(fromIdentity.producer, fromIdentity.name);
+  var to = aliasKey(toIdentity.producer, toIdentity.name);
+  if (!from || from === to) return false;
+  cellarAliases = sanitizeAliases(cellarAliases.filter(function(a){
+    return a.from !== from;
+  }).concat([{
+    from: from,
+    fromProducer: fromIdentity.producer || "",
+    fromName: fromIdentity.name || "",
+    producer: toIdentity.producer || "",
+    name: toIdentity.name,
+    at: Date.now()
+  }]));
+  return true;
+}
+/* A correction Craig made before (typed/scanned identity -> the wine he
+   actually meant) is applied up front, so the search starts from the
+   right producer and name. Returns a corrected copy, or the identity
+   unchanged when no alias matches. */
+function applyAlias(identity){
+  if (!identity || !identity.name) return identity;
+  var key = aliasKey(identity.producer, identity.name);
+  var nameOnly = fold(identity.name);
+  for (var i = 0; i < cellarAliases.length; i++){
+    var a = cellarAliases[i];
+    if (a.from === key ||
+        (!identity.producer && fold(a.fromName) === nameOnly)){
+      var out = {};
+      for (var k in identity) out[k] = identity[k];
+      out.producer = a.producer || identity.producer;
+      out.name = a.name;
+      out.aliasApplied = true;
+      return out;
+    }
+  }
+  return identity;
+}
+function learnAliasFromSave(data){
+  if (formState.lookupIdentity &&
+      learnAlias(formState.lookupIdentity, data)){
+    /* The alias rides in the envelope save() is about to write. */
+  }
+}
+
+/* ----- fuzzy matching ----- */
+function editDistance(a, b){
+  a = String(a || ""); b = String(b || "");
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  var prev = [], cur = [], i, j;
+  for (j = 0; j <= b.length; j++) prev[j] = j;
+  for (i = 1; i <= a.length; i++){
+    cur[0] = i;
+    for (j = 1; j <= b.length; j++){
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    var tmp = prev; prev = cur; cur = tmp;
+  }
+  return prev[b.length];
+}
+function fuzzyTokenMatch(a, b){
+  a = fold(a); b = fold(b);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  var shorter = Math.min(a.length, b.length);
+  if (shorter < 4) return false;
+  var allowed = shorter >= 8 ? 2 : 1;
+  return Math.abs(a.length - b.length) <= allowed &&
+    editDistance(a, b) <= allowed;
+}
+function fuzzyWordIn(hayFolded, token){
+  var words = String(hayFolded || "").split(" ");
+  for (var i = 0; i < words.length; i++)
+    if (fuzzyTokenMatch(words[i], token)) return true;
+  return false;
+}
+/* Fraction of wanted tokens present in the candidate text, exact or
+   fuzzy. 1 = every token matched. */
+function tokenMatchRatio(wantedTokens, candidateText){
+  if (!wantedTokens.length) return 0;
+  var hay = fold(candidateText);
+  var hits = wantedTokens.filter(function(t){
+    return hasPhrase(hay, t) || fuzzyWordIn(hay, t);
+  }).length;
+  return hits / wantedTokens.length;
+}
+
+/* ----- candidate ranking ----- */
+function candidateQueries(identity){
+  var base = [identity.producer, identity.name, identity.vintage]
+    .filter(Boolean).join(" ");
+  var queries = [base + " wine"];
+  if (identity.region)
+    queries.push([identity.name, identity.region, "wine"]
+      .filter(Boolean).join(" "));
+  var folded = fold(base);
+  if (folded && folded !== base.toLowerCase())
+    queries.push(folded + " wine");
+  if (queries.length < 2)
+    queries.push([identity.name, identity.vintage, "wine"]
+      .filter(Boolean).join(" "));
+  return queries.filter(function(q, i){ return queries.indexOf(q) === i; });
+}
+function candidateFromResult(r, identity){
+  var qTokens = fold([identity.producer, identity.name].join(" "))
+    .split(" ").filter(Boolean);
+  var item = webSuggestionFromTitle(r.title, qTokens);
+  if (!item) return null;
+  var producer = item.producer, name = item.name;
+  /* webSuggestionFromTitle only splits producers it knows from the
+     catalogue; if the title starts with the producer Craig typed or
+     scanned, split on that instead. */
+  if (!producer && identity.producer){
+    var titleWords = cleanText(r.title).split(/\s+[-–—|]\s+/)[0]
+      .replace(/\b(19|20)\d{2}\b/g, " ").replace(/\s+/g, " ").trim();
+    var pWords = identity.producer.split(" ").length;
+    if (fold(titleWords).indexOf(fold(identity.producer) + " ") === 0){
+      producer = identity.producer;
+      name = titleWords.split(" ").slice(pWords).join(" ") || name;
+    }
+  }
+  var hit = regionInText(r.title + " " + (r.snippet || ""));
+  var where = hit ? { region: hit[0], country: hit[1] } : { region: "", country: "" };
+  return {
+    producer: producer, name: name, vintage: item.vintage || "",
+    region: where.region, country: where.country,
+    url: r.url || "", source: sourceName(r.url),
+    title: r.title || "", snippet: r.snippet || "",
+    photo: null, kind: "web"
+  };
+}
+function scoreMatchCandidate(identity, cand){
+  var text = [cand.producer, cand.name, cand.title].join(" ");
+  var score = 0;
+  var nameRatio = tokenMatchRatio(tokens(identity.name), text);
+  score += nameRatio * 40;
+  if (identity.producer){
+    var producerRatio = tokenMatchRatio(tokens(identity.producer), text);
+    score += producerRatio * 30;
+    cand.producerMatch = producerRatio;
+  }
+  cand.nameMatch = nameRatio;
+  cand.vintageFlag = "";
+  if (identity.vintage){
+    if (String(cand.vintage) === String(identity.vintage)){
+      score += 25;
+    } else if (cand.vintage){
+      score -= 10;
+      cand.vintageFlag = "Different vintage (" + cand.vintage +
+        ") — you asked for " + identity.vintage;
+    } else {
+      cand.vintageFlag = "Vintage not confirmed — check it is the " +
+        identity.vintage;
+    }
+  }
+  if (identity.region && cand.region &&
+      fold(cand.region) === fold(identity.region)) score += 10;
+  if (cand.kind === "own" || cand.kind === "catalogue") score += 5;
+  cand.score = Math.round(score);
+  return cand;
+}
+function rankCandidates(identity, candidates){
+  var seen = {}, out = [];
+  (candidates || []).forEach(function(c){
+    if (!c || !c.name) return;
+    var key = aliasKey(c.producer, c.name) + "|" + (c.vintage || "");
+    if (seen[key]) return;
+    seen[key] = 1;
+    scoreMatchCandidate(identity, c);
+    if (c.score >= 25) out.push(c);
+  });
+  out.sort(function(a, b){ return b.score - a.score; });
+  return out.slice(0, 5);
+}
+function instantCandidates(identity){
+  var q = [identity.producer, identity.name].filter(Boolean).join(" ");
+  return instantSuggestions(q).map(function(item){
+    if (item.kind === "own"){
+      var w = item.wine;
+      return { producer: w.producer || "", name: w.name,
+        vintage: w.vintage || "", region: w.region || "",
+        country: w.country || "", grapes: w.grapes || "",
+        style: w.style || "", url: "", source: "Already in your cellar",
+        title: "", snippet: "", photo: safePhoto(w.photo) ||
+          safePhoto(w.officialPhoto), kind: "own" };
+    }
+    var c = item.c;
+    return { producer: c.producer, name: c.name, vintage: "",
+      region: c.region || "", country: c.country || "",
+      grapes: c.grapes || "", style: c.style || "", url: "",
+      source: "Catalogue", title: "", snippet: "", photo: null,
+      kind: "catalogue" };
+  });
+}
+function findWineCandidates(identity){
+  var queries = candidateQueries(identity);
+  var collected = instantCandidates(identity);
+  var chain = Promise.resolve();
+  queries.forEach(function(query, idx){
+    chain = chain.then(function(){
+      /* Two phrasings are usually plenty; a third only runs when the
+         first two found little. Server caching makes repeats cheap. */
+      if (idx >= 2 && rankCandidates(identity, collected).length >= 3)
+        return null;
+      return searchWeb(query).then(function(results){
+        (results || []).forEach(function(r){
+          var c = candidateFromResult(r, identity);
+          if (c) collected.push(c);
+        });
+      }).catch(function(){});
+    });
+  });
+  return chain.then(function(){
+    return rankCandidates(identity, collected);
+  });
+}
+function candidateIsExact(identity, cand){
+  return cand && aliasKey(cand.producer, cand.name) ===
+      aliasKey(identity.producer, identity.name) &&
+    (!identity.vintage || String(cand.vintage) === String(identity.vintage));
+}
+
+/* ----- match picker sheet ----- */
+var matchPickerResolve = null;
+function candidateMonogram(cand){
+  var words = [cand.producer, cand.name].join(" ").split(" ")
+    .filter(Boolean);
+  return ((words[0] || "?")[0] + ((words[1] || "")[0] || ""))
+    .toUpperCase();
+}
+function showMatchPicker(candidates, identity){
+  return new Promise(function(resolve){
+    matchPickerResolve = resolve;
+    var list = $("#match-list");
+    $("#match-sub").textContent = "For “" +
+      [identity.producer, identity.name, identity.vintage]
+        .filter(Boolean).join(" ") +
+      "” — tap the bottle you mean, and its details pull in.";
+    list.innerHTML = candidates.map(function(c, idx){
+      var photo = safePhoto(c.photo);
+      var meta = [c.producer, c.region, c.country]
+        .filter(Boolean).join(" · ");
+      return '<button type="button" class="match-row' +
+        (idx === 0 ? " best" : "") + '" data-match="' + idx + '">'
+        + (photo
+            ? '<img class="match-thumb" src="' + photo + '" alt="" />'
+            : '<span class="match-thumb mono" aria-hidden="true">' +
+              esc(candidateMonogram(c)) + "</span>")
+        + '<span class="match-main">'
+        + '<span class="match-name">' +
+          esc([c.vintage, c.name].filter(Boolean).join(" ")) + "</span>"
+        + (meta ? '<span class="match-meta">' + esc(meta) + "</span>" : "")
+        + (c.vintageFlag
+            ? '<span class="match-flag">' + esc(c.vintageFlag) + "</span>"
+            : "")
+        + '<span class="match-src">' +
+          esc(idx === 0 ? "Best match · " + c.source : c.source) +
+          "</span>"
+        + "</span></button>";
+    }).join("");
+    $$("[data-match]", list).forEach(function(btn){
+      btn.addEventListener("click", function(){
+        var choice = candidates[+btn.getAttribute("data-match")];
+        closeOv("ov-match");
+        finishMatchPicker(choice);
+      });
+    });
+    openOv("ov-match");
+  });
+}
+function finishMatchPicker(choice){
+  if (!matchPickerResolve) return;
+  var resolve = matchPickerResolve;
+  matchPickerResolve = null;
+  resolve(choice);
+}
+(function wireMatchPicker(){
+  var ov = $("#ov-match");
+  if (!ov) return;
+  $("#match-none").addEventListener("click", function(){
+    closeOv("ov-match");
+    finishMatchPicker("manual");
+  });
+  ov.addEventListener("click", function(e){
+    if (e.target === ov || e.target.closest("[data-close]"))
+      finishMatchPicker("manual");
+  });
+})();
+
+/* Identifying one wine for the add/edit form: apply any learned
+   alias, rank candidates from several search phrasings, and — when
+   there is a real choice — show the match picker instead of silently
+   auto-picking. A single exact match goes straight through, so the
+   common case costs no extra tap. opts.skipPicker is for flows where
+   Craig has already chosen (search-as-you-type suggestions). */
+function runFormLookup(force, opts){
+  opts = opts || {};
+  var identity = formIdentity();
+  if (!identity.name){
+    toast("Add the wine name first, then auto-fill.");
+    $("#wine-form").elements.name.focus();
+    return Promise.resolve(null);
+  }
+  var corrected = applyAlias(identity);
+  if (corrected.aliasApplied){
+    var f0 = $("#wine-form");
+    f0.elements.name.value = corrected.name;
+    if (corrected.producer) f0.elements.producer.value = corrected.producer;
+    identity = formIdentity();
+    paintFormPulled("Using your corrected name: " +
+      [identity.producer, identity.name].filter(Boolean).join(" ") + ".");
+  }
+  formState.lookupIdentity = identity;
+  if (opts.skipPicker) return runFormLookupDirect(force, identity);
+  paintFormPulled("Finding the best matches for " +
+    [identity.producer, identity.name, identity.vintage]
+      .filter(Boolean).join(" ") + "…");
+  return findWineCandidates(identity).then(function(candidates){
+    if (!$("#ov-form").classList.contains("open")) return null;
+    if (!candidates.length ||
+        (candidates.length === 1 && candidateIsExact(identity, candidates[0])))
+      return runFormLookupDirect(force, identity);
+    return showMatchPicker(candidates, identity).then(function(choice){
+      if (!$("#ov-form").classList.contains("open")) return null;
+      if (!choice || choice === "manual"){
+        paintFormPulled("No match chosen — the details above are yours " +
+          "to fill in, or tap Auto-fill from the web to see the matches again.");
+        $("#wine-form").elements.name.focus();
+        return null;
+      }
+      var f = $("#wine-form");
+      var chosen = {
+        name: choice.name, producer: choice.producer || identity.producer,
+        vintage: choice.vintage || identity.vintage,
+        region: choice.region || identity.region,
+        country: choice.country || identity.country,
+        grapes: choice.grapes || identity.grapes,
+        style: choice.style || identity.style
+      };
+      learnAlias(identity, chosen);
+      f.elements.name.value = chosen.name;
+      if (chosen.producer) f.elements.producer.value = chosen.producer;
+      if (chosen.vintage) f.elements.vintage.value = chosen.vintage;
+      if (chosen.region && !f.elements.region.value.trim())
+        f.elements.region.value = chosen.region;
+      if (chosen.country && !f.elements.country.value.trim())
+        f.elements.country.value = chosen.country;
+      if (chosen.grapes && !f.elements.grapes.value.trim())
+        f.elements.grapes.value = chosen.grapes;
+      formState.lookupIdentity = chosen;
+      return runFormLookupDirect(force, chosen);
+    });
+  }).catch(function(){
+    /* Candidate search failing must not block the normal lookup. */
+    return runFormLookupDirect(force, identity);
+  });
+}
+
 /* ---------- merge on load (data safety) ---------- */
 /* The cellar can exist in three snapshots at once: the server copy
    (/api/state), the IndexedDB copy and the localStorage copy. The old
@@ -8005,12 +8537,30 @@ function mergeSnapshots(snapshots){
   var ordered = sources.slice().sort(function(a, b){
     return (+b.savedAt || 0) - (+a.savedAt || 0);
   });
+  /* Deletion tombstones union across every copy (newest deletedAt per
+     id, pruned after 90 days). A wine whose newest copy comes from a
+     snapshot saved before its tombstone was deleted after that copy
+     was made, so it stays deleted; a copy saved after the deletion
+     (re-added, or edited on a device that had not seen the deletion
+     yet) survives. Non-deleted wines union-merge exactly as before. */
+  var tombstones = sanitizeTombstones(ordered.reduce(function(all, src){
+    return all.concat(src.tombstones || []);
+  }, []));
+  var tombById = {};
+  tombstones.forEach(function(t){ tombById[t.id] = t.deletedAt; });
+  var aliases = sanitizeAliases(ordered.reduce(function(all, src){
+    return all.concat(src.aliases || []);
+  }, []));
   var byIdMap = {}, order = [], noId = [];
   ordered.forEach(function(src, srcIdx){
     src.wines.forEach(function(w){
       if (!w || typeof w !== "object") return;
       if (w.id == null || w.id === ""){ if (srcIdx === 0) noId.push(w); return; }
       if (!Object.prototype.hasOwnProperty.call(byIdMap, w.id)){
+        if (tombById[w.id] && (+src.savedAt || 0) <= tombById[w.id]){
+          byIdMap[w.id] = null; /* deleted after this copy: stays gone */
+          return;
+        }
         byIdMap[w.id] = w;
         order.push(w.id);
       }
@@ -8018,7 +8568,9 @@ function mergeSnapshots(snapshots){
   });
   return {
     wines: order.map(function(id){ return byIdMap[id]; }).concat(noId),
-    savedAt: +ordered[0].savedAt || 0
+    savedAt: +ordered[0].savedAt || 0,
+    tombstones: tombstones,
+    aliases: aliases
   };
 }
 function init(){
@@ -8031,10 +8583,11 @@ function init(){
      and the first save seeds the server. */
   loadServerState().then(function(server){
     if (server && Array.isArray(server.wines)) {
-      serverSnapshot = { savedAt: +server.savedAt || 0, wines: server.wines };
+      serverSnapshot = { savedAt: +server.savedAt || 0, wines: server.wines,
+        tombstones: server.tombstones, aliases: server.aliases };
       serverExtras = {};
       Object.keys(server).forEach(function(k){
-        if (["savedAt","wines","recEnrichment","watchAuto","recDismissed"].indexOf(k) === -1)
+        if (["savedAt","wines","tombstones","aliases","recEnrichment","watchAuto","recDismissed"].indexOf(k) === -1)
           serverExtras[k] = server[k];
       });
       try {
@@ -8060,6 +8613,8 @@ function initFromDevice(){
     var needsSync = false;
     if (merged){
       wines = merged.wines;
+      cellarTombstones = merged.tombstones || [];
+      cellarAliases = merged.aliases || [];
       if (!serverSnapshot){
         needsSync = true; /* seed the server from this device */
       } else {

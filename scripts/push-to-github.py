@@ -99,6 +99,10 @@ FILES = [
     "scripts/snippets/readd.js",
     "scripts/patch-merge.py",
     "scripts/snippets/merge.js",
+    "scripts/patch-search2.py",
+    "scripts/snippets/search2.css",
+    "scripts/snippets/search2.js",
+    "lib/search-cache.ts",
 ]
 
 

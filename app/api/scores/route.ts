@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { lookupWineScores } from "../../../lib/search-server";
+import { cacheKey, getCached, setCached, TTL } from "../../../lib/search-cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,15 +38,23 @@ export async function POST(req: Request) {
   if (!name) {
     return NextResponse.json({ error: "Missing wine name" }, { status: 400 });
   }
-  try {
-    const scores = await lookupWineScores({
+  const identity = {
       name,
       producer: str(body.producer),
       vintage: str(body.vintage),
       grapes: str(body.grapes),
       region: str(body.region),
       country: str(body.country),
-    });
+    };
+  const key = cacheKey("scores",
+    [identity.producer, identity.name, identity.vintage]);
+  const cached = await getCached<unknown[]>(key);
+  if (cached) return NextResponse.json({ scores: cached, cached: true });
+  try {
+    const scores = await lookupWineScores(identity);
+    if (Array.isArray(scores) && scores.length) {
+      await setCached(key, scores, TTL.scoresSeconds);
+    }
     return NextResponse.json({ scores });
   } catch (e) {
     return NextResponse.json(

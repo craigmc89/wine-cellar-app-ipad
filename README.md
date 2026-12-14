@@ -165,6 +165,19 @@ redirects to `/login` without one.
 | `WINE_APP_PASSWORD` | Set by hand in Vercel — same value as the phone app | Yes |
 | `POSTGRES_URL` | Auto-injected when the shared Postgres database is connected | Yes (set up in step 3) |
 
+- **Smarter search, tombstones, complete backups:** identifying a
+  wine for the add/edit form shows a ranked match picker (top 3–5
+  candidates from several search phrasings, vintage mismatches
+  flagged) instead of silently auto-picking; fuzzy matching tolerates
+  typos and misread labels, and producer/name corrections are
+  remembered as synced aliases. Web search goes through the server's
+  Postgres-backed cache (price queries 30 minutes, general search
+  6 hours, scores 7 days, barcodes 30 days) with the direct route as
+  fallback. Deleted wines leave tombstones (90 days) so they cannot
+  reappear from another device's older copy. Backup export is now
+  complete (wines, tombstones, aliases, extras; old exports still
+  import). Applied by `scripts/patch-search2.py`; see `PATCHES.md`.
+
 ## Run locally
 
 ```bash

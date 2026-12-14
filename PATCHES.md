@@ -456,3 +456,82 @@ the phone's order and verified together before pushing:
   the server; no snapshots anywhere keeps the seed bottle. Not
   verified on a real phone/iPad — that is Craig opening the app
   once this deploy is live.
+
+## Smarter search, tombstones, complete backups (`scripts/patch-search2.py`)
+
+Craig's picks 1, 2, 3, 4, 7 and 8 from the improvement list
+(14 Dec 2026). Applied by `scripts/patch-search2.py` (snippets
+`scripts/snippets/search2.js` and `search2.css`); idempotent, fails
+loudly on a missing or ambiguous anchor. The server-side parts are
+ordinary source files: `lib/search-cache.ts`, caching in the
+search/scores/barcode routes, and (phone app only)
+`app/api/cron/backup/route.ts`.
+
+- **Match picker (1):** `runFormLookup` is now a wrapper: apply any
+  learned alias, rank candidates, and when there is a real choice
+  show the picker sheet (`ov-match`, best match highlighted, producer
+  · region · country, vintage, thumbnail or serif monogram, source)
+  for Craig to tap, with a "None of these — enter manually" escape.
+  The old lookup runs unchanged as `runFormLookupDirect` for the
+  chosen identity. A single exact match (or no candidates) goes
+  straight through, so the common case costs no extra tap; otherwise
+  adding a wine costs one tap in exchange for not silently pulling
+  another wine's details. Scan in the shop, the wine-list scanner,
+  recommendations and the tonight picker do not use the picker;
+  search-as-you-type picks pass `skipPicker` (already chosen).
+  Barcode and label-scan flows reach the picker through
+  `runFormLookup`, as does manual Auto-fill.
+- **Ranking (2):** `candidateQueries` searches producer+name+vintage,
+  name+region and an accent-folded variant (third phrasing only when
+  the first two found little); `scoreCandidate` scores name match
+  (40), producer match (30), exact vintage (+25; a different vintage
+  scores −10 and is flagged on the candidate, an unconfirmed vintage
+  is flagged without penalty), region match (+10), and a small bonus
+  for wines already in the cellar or the catalogue. Candidates under
+  25 are dropped; the top five show. `lookupWine` also accent-folds
+  its first query and appends the region to its second.
+- **Fuzzy + aliases (3):** `editDistance` / `fuzzyTokenMatch`
+  (1 edit for tokens of 4–7 letters, 2 for 8+) now feed
+  search-as-you-type scoring, the relevance producer/name checks and
+  candidate ranking, so shorthand and misread labels still match
+  (the producer safeguard is loosened only to a near-spelling of the
+  same producer, never to a different one). Correcting the
+  producer/name after a lookup — in the picker choice or on save —
+  records an alias `{from, producer, name}` in the synced envelope
+  (`cellarAliases`, capped at 100); `applyAlias` rewrites the typed
+  or scanned identity before searching.
+- **Search caching (4):** frontend `searchWeb` now POSTs to the
+  server's `/api/search` first and falls back to the direct
+  DuckDuckGo/Brave route (`searchWebDirect`) on any failure, so
+  behaviour is unchanged when the server search is unreachable. The
+  server caches in Postgres (`search_cache` table, created on first
+  use; in-memory only in local dev without a database), keyed by
+  kind + normalised query, never caching failures or empty search
+  results. TTLs: price-flavoured search queries 30 minutes (no
+  stale-price risk), general search 6 hours, critic scores 7 days,
+  barcode resolutions 30 days (not-found 1 day). Both apps share the
+  database, so they share the cache.
+- **Deletion tombstones (7):** deleting a wine records
+  `{id, deletedAt}` (`cellarTombstones` in the envelope, pruned
+  after 90 days, capped at 500). `mergeSnapshots` union-merges
+  tombstones and aliases alongside wines: a wine whose newest copy
+  comes from a snapshot saved before its tombstone is dropped, so a
+  deleted wine cannot reappear from another device's older copy; a
+  copy saved after the deletion (re-added, or edited on a device
+  that had not seen the deletion yet) survives. The union-merge
+  rescue for non-deleted wines is unchanged.
+- **Complete backups (8):** Export backup writes version 2 —
+  `{app, version, exportedAt, wines, tombstones, aliases, extras}`
+  (extras: recEnrichment, watchAuto, recDismissed and any
+  serverExtras such as the price-watch summary) — and Import restores
+  all of it; version-1 exports and bare wine arrays still import
+  exactly as before. The phone app adds `GET /api/cron/backup`,
+  authenticated by `Authorization: Bearer <CRON_SECRET>` or the
+  cellar auth cookie, returning the same export JSON as a download,
+  so a weekly Muse scheduled job can fetch it and email it to Craig
+  via his connected Gmail. No new service or API key is involved.
+- Verification: see the commit message / task report for the jsdom
+  and unit test results (picker render + selection, ranking order +
+  vintage flag, fuzzy Errazuriz typo, alias learn/apply, cache hit
+  with a mocked store, tombstone merge vs union rescue, old-backup
+  import). Not verified on a real phone/iPad.
