@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getState, putState, isValidEnvelope } from "../../../lib/db";
 
+const NO_STORE = { "Cache-Control": "no-store" };
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -10,8 +12,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const state = await getState();
-    if (!state) return NextResponse.json({ wines: null });
-    return NextResponse.json(state);
+    if (!state) return NextResponse.json({ wines: null }, { headers: NO_STORE });
+    return NextResponse.json(state, { headers: NO_STORE });
   } catch (e) {
     if ((e as Error).message === "DATABASE_NOT_CONFIGURED") {
       return NextResponse.json(
@@ -37,11 +39,26 @@ export async function PUT(req: Request) {
   }
   if (!isValidEnvelope(body)) {
     return NextResponse.json(
-      { error: "Envelope must be an object with a wines array" },
+      { error: "Envelope must be an object with a wines array of named wines" },
       { status: 400 }
     );
   }
   try {
+    // Staleness guard: a snapshot older than the stored one (stale tab,
+    // device that never reloaded) must not silently roll the cellar
+    // back. The client handles 409 by reloading, merging and re-saving.
+    // A missing savedAt is treated as "now" for compatibility.
+    if (typeof body.savedAt === "number") {
+      const existing = await getState().catch(() => null);
+      const storedAt = existing && typeof existing.savedAt === "number"
+        ? existing.savedAt : 0;
+      if (storedAt && body.savedAt < storedAt) {
+        return NextResponse.json(
+          { error: "Stale snapshot — reload and merge first", storedAt },
+          { status: 409 }
+        );
+      }
+    }
     await putState(body);
     return NextResponse.json({ ok: true, savedAt: body.savedAt ?? Date.now() });
   } catch (e) {

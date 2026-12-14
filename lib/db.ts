@@ -48,7 +48,9 @@ async function devRead(): Promise<StateEnvelope | null> {
 }
 
 async function devWrite(envelope: StateEnvelope): Promise<void> {
-  await fs.writeFile(DEV_STATE_FILE, JSON.stringify(envelope), "utf8");
+  const tmp = DEV_STATE_FILE + ".tmp";
+  await fs.writeFile(tmp, JSON.stringify(envelope), "utf8");
+  await fs.rename(tmp, DEV_STATE_FILE);
 }
 
 async function ensureTable() {
@@ -87,6 +89,29 @@ export async function putState(envelope: StateEnvelope): Promise<void> {
     return;
   }
   await ensureTable();
+  // Keep the last 10 snapshots before overwriting, so a bad write
+  // (buggy client, bad import) is recoverable from the database
+  // itself, not only from Craig's emailed backup. Best-effort: a
+  // history failure must never block the save.
+  try {
+    await sql`
+      CREATE TABLE IF NOT EXISTS cellar_state_history (
+        id BIGSERIAL PRIMARY KEY,
+        data JSONB NOT NULL,
+        saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+    await sql`
+      INSERT INTO cellar_state_history (data)
+      SELECT data FROM cellar_state WHERE id = ${ROW_ID}
+    `;
+    await sql`
+      DELETE FROM cellar_state_history
+      WHERE id NOT IN (SELECT id FROM cellar_state_history ORDER BY id DESC LIMIT 10)
+    `;
+  } catch (e) {
+    console.error("[wine-cellar] history snapshot failed (save continues):", e);
+  }
   await sql`
     INSERT INTO cellar_state (id, data, updated_at)
     VALUES (${ROW_ID}, ${JSON.stringify(envelope)}::jsonb, NOW())
@@ -97,7 +122,15 @@ export async function putState(envelope: StateEnvelope): Promise<void> {
 
 /** Validate an incoming envelope before it touches the database. */
 export function isValidEnvelope(value: unknown): value is StateEnvelope {
-  if (!value || typeof value !== "object") return false;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const v = value as Record<string, unknown>;
-  return Array.isArray(v.wines);
+  if (!Array.isArray(v.wines)) return false;
+  if (v.savedAt != null && typeof v.savedAt !== "number") return false;
+  // Every wine must at least be an object with a name — a snapshot of
+  // [null, 42, "x"] used to round-trip and then crash the cron.
+  return v.wines.every(
+    (w) => w && typeof w === "object" && !Array.isArray(w) &&
+      typeof (w as Record<string, unknown>).name === "string" &&
+      ((w as Record<string, unknown>).name as string).length > 0
+  );
 }

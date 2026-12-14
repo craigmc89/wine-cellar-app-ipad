@@ -25,6 +25,7 @@ import { sql } from "@vercel/postgres";
  */
 
 export const TTL = {
+  drinkersSeconds: 24 * 60 * 60,
   searchPriceSeconds: 30 * 60,
   searchSeconds: 6 * 60 * 60,
   scoresSeconds: 7 * 24 * 60 * 60,
@@ -38,20 +39,31 @@ function dbConfigured(): boolean {
 
 /** Normalised cache key: accent-folded, lower-cased, single-spaced. */
 export function cacheKey(kind: string, parts: string[]): string {
+  // Hash the exact parts (accent-folded, lower-cased, whitespace
+  // collapsed) with unambiguous separators. The old join-and-strip
+  // scheme collided: quoted vs unquoted queries, site: operators, and
+  // producer/name boundaries all mapped to the same key.
   const norm = parts
-    .join(" ")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-  return kind + ":" + norm;
+    .map((p) => String(p || "")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim())
+    .join("\u0001");
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < norm.length; i++) {
+    const c = norm.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return kind + ":" + h1.toString(36) + "-" + h2.toString(36) + ":" + norm.length;
 }
 
 /** Price-flavoured queries get the short TTL. */
 export function isPriceQuery(query: string): boolean {
-  return /\b(price|buy|shop|offer|deal|cheap|£|\$|€)\b/i.test(query) ||
-    query.indexOf("£") !== -1;
+  return /\b(price|buy|shop|offer|deal|cheap)\b/i.test(query) ||
+    /[£$€]/.test(query);
 }
 
 const memory = new Map<string, { data: unknown; expiresAt: number }>();
@@ -67,6 +79,8 @@ function ensureTable(): Promise<void> {
           expires_at TIMESTAMPTZ NOT NULL
         )
       `;
+      await sql`CREATE INDEX IF NOT EXISTS search_cache_expires_idx
+        ON search_cache (expires_at)`;
       // Opportunistic prune so the table cannot grow without bound.
       await sql`DELETE FROM search_cache WHERE expires_at < NOW()`;
     })().catch((e) => {
@@ -103,6 +117,11 @@ export async function setCached(
 ): Promise<void> {
   try {
     if (!dbConfigured()) {
+      if (memory.size > 500) {
+        const now = Date.now();
+        for (const [k, v] of memory) if (v.expiresAt <= now) memory.delete(k);
+        if (memory.size > 500) memory.clear();
+      }
       memory.set(key, { data, expiresAt: Date.now() + ttlSeconds * 1000 });
       return;
     }

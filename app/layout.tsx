@@ -1,3 +1,5 @@
+export const metadata = { title: "Wine Cellar" };
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">

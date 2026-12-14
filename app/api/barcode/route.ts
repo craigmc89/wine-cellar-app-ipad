@@ -143,6 +143,7 @@ async function lookupOpenFoodFacts(code: string): Promise<
   | { status: "wine"; hit: WineHit }
   | { status: "not-wine"; name: string }
   | { status: "missing" }
+  | { status: "error" }
 > {
   let data: {
     status?: number;
@@ -154,7 +155,7 @@ async function lookupOpenFoodFacts(code: string): Promise<
       10000
     )) as typeof data;
   } catch {
-    return { status: "missing" };
+    return { status: "error" };
   }
   const p = (data && data.product) || {};
   const productName = typeof p.product_name === "string" ? p.product_name.trim() : "";
@@ -246,7 +247,8 @@ async function lookupWebSearch(code: string): Promise<WineHit | null> {
 export async function POST(req: Request) {
   let body: { code?: unknown } = {};
   try {
-    body = await req.json();
+    const parsed = await req.json();
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     return NextResponse.json({ error: "Bad request" }, { status: 400 });
   }
@@ -269,13 +271,15 @@ export async function POST(req: Request) {
     return NextResponse.json(payload);
   }
   if (off.status === "not-wine") {
-    return NextResponse.json({
+    const payload = {
       ok: false,
       code,
       reason: "not-wine",
       name: off.name,
       message: "That barcode is " + (off.name || "a product") + " — not a wine.",
-    });
+    };
+    await setCached(key, payload, TTL.barcodeSeconds);
+    return NextResponse.json(payload);
   }
 
   const web = await lookupWebSearch(code);
@@ -290,6 +294,10 @@ export async function POST(req: Request) {
     reason: "not-found",
     message: "No wine found for barcode " + code + " — try scanning the label instead.",
   };
-  await setCached(key, miss, TTL.barcodeMissSeconds);
+  // Only cache the miss when Open Food Facts actually answered;
+  // a network failure there is not evidence the barcode is unknown.
+  if (off.status !== "error") {
+    await setCached(key, miss, TTL.barcodeMissSeconds);
+  }
   return NextResponse.json(miss);
 }

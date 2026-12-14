@@ -535,3 +535,38 @@ search/scores/barcode routes, and (phone app only)
   vintage flag, fuzzy Errazuriz typo, alias learn/apply, cache hit
   with a mocked store, tombstone merge vs union rescue, old-backup
   import). Not verified on a real phone/iPad.
+## Robustness fixes (14 Dec 2026 extensive test)
+
+Craig asked for an extensive test of both apps. Three test streams
+(server/API, client jsdom 133 assertions x2, UI/layout) found and
+this change fixes, in both apps unless stated: failed server load no
+longer overwrites the cellar with a device copy/seed (sync suppressed
+until a load succeeds, retry on reconnect); sync PUTs serialised with
+retry/backoff and 409 reload-merge; server rejects stale snapshots
+(409), validates wine objects, keeps last-10 snapshot history in
+Postgres; price-watch cron (phone) re-reads and merges only price
+fields so edits during the run survive; auth rate-limiting (8 fails /
+10 min per IP) + timing-safe compares + Origin check on mutations;
+fetch-blob SSRF guard (private hosts, manual https redirects,
+streaming cap, magic-byte sniff); /api/fetch inner-URL validation and
+port restriction; streaming size caps in fetchText; middleware body
+size raised to 50 MB; all-null scores no longer cached 7 days;
+drinkers cached 1 day; barcode miss not cached on upstream failure,
+not-wine cached; cache keys hashed (no collisions), currency price
+detection fixed; null JSON bodies no longer 500; malformed cookie no
+longer 500; generic upstream error messages; security headers;
+login open-redirect fixed, network-failure wedge fixed, Suspense
+fallback + title; real manifest.webmanifest (cream theme) and iPad
+icon files added (were 404 live); data-URL icons dropped (~40-90 KB
+smaller HTML); OCR parser junk checks run on raw lines ("Product of
+Italy" no longer becomes the wine name) and browser-chrome vocabulary
+rejected; import/load core sanitisation (ids, qty, list); match
+picker requires a name match; tombstone/alias caps keep newest;
+per-wine updatedAt so unrelated saves don't resurrect deletions;
+edit-save rollback; cellar search accent/token aware; ascending
+sorts put missing last; drink button hidden at qty 0; search
+debounced and feature sections only re-render when wines change;
+enrichment burst deferred to idle; dialog focus trap/restore; card
+title wrap, sort-select CSS, 44px tap targets, lazy thumbnails;
+fmtDate validation, Damerau transpositions, strict barcode digits,
+vintage validation.

@@ -67,6 +67,11 @@ FILES = [
     "lib/db.ts",
     "lib/search-server.js",
     "public/index.html",
+    "public/icon-512.png",
+    "public/icon-192.png",
+    "public/apple-touch-icon.png",
+    "public/favicon.svg",
+    "public/manifest.webmanifest",
     "scripts/push-to-github.py",
     "scripts/patch-frontend.py",
     "scripts/patch-premium.py",
@@ -103,6 +108,7 @@ FILES = [
     "scripts/snippets/search2.css",
     "scripts/snippets/search2.js",
     "lib/search-cache.ts",
+    "lib/net-guard.ts",
 ]
 
 

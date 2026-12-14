@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { lookupDrinkerReviews } from "../../../lib/search-server";
+import { cacheKey, getCached, setCached, TTL } from "../../../lib/search-cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,7 +32,8 @@ export async function POST(req: Request) {
     country?: unknown;
   } = {};
   try {
-    body = await req.json();
+    const parsed = await req.json();
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     return NextResponse.json({ error: "Bad request" }, { status: 400 });
   }
@@ -40,19 +42,28 @@ export async function POST(req: Request) {
   if (!name) {
     return NextResponse.json({ error: "Missing wine name" }, { status: 400 });
   }
-  try {
-    const reviews = await lookupDrinkerReviews({
+  const identity = {
       name,
       producer: str(body.producer),
       vintage: str(body.vintage),
       grapes: str(body.grapes),
       region: str(body.region),
       country: str(body.country),
-    });
+    };
+  const key = cacheKey("drinkers",
+    [identity.producer, identity.name, identity.vintage,
+     identity.grapes, identity.region, identity.country]);
+  const cached = await getCached<unknown[]>(key);
+  if (cached) return NextResponse.json({ reviews: cached, cached: true });
+  try {
+    const reviews = await lookupDrinkerReviews(identity);
+    if (Array.isArray(reviews) && reviews.length) {
+      await setCached(key, reviews, TTL.drinkersSeconds);
+    }
     return NextResponse.json({ reviews });
   } catch (e) {
     return NextResponse.json(
-      { reviews: [], error: (e as Error).message || "Drinker lookup failed" },
+      { reviews: [], error: "Drinker lookup failed" },
       { status: 502 }
     );
   }

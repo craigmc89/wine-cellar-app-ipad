@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPrivateHost } from "../../../lib/net-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -6,14 +7,39 @@ export const maxDuration = 30;
 
 /** GET /api/fetch-blob?url=... -> { ok, dataUrl, contentType }
  *
- * Server-side image download for bottle shots. The dashboard downloads
- * images from producer/retailer pages and the weserv image proxy, so any
- * https host is allowed here — but the response must actually be an
- * image, is capped at 12 MB (the same cap the app applies), and the
- * whole app sits behind the password gate, so this is not a public proxy.
- * Returns the image as a base64 data URL, which the app can use exactly
- * like a Blob it fetched itself. */
+ * Server-side image download for bottle shots. Any public https host
+ * is allowed (producer/retailer pages vary), but private/loopback/
+ * link-local hosts are refused, redirects are followed manually with
+ * every hop re-validated (https only, max 3), the body is streamed
+ * with a hard 12 MB cap, and the bytes must actually look like an
+ * image (magic-byte sniff, not just a trusted Content-Type header).
+ * 14 Dec 2026 hardening: previously redirect:"follow" happily
+ * followed an https URL down to http://127.0.0.1. */
 const MAX_BYTES = 12 * 1024 * 1024;
+
+function sniffImage(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    return "image/png";
+  if (buf.subarray(0, 4).toString("ascii") === "GIF8") return "image/gif";
+  if (buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  if (buf.subarray(4, 8).toString("ascii") === "ftyp" &&
+      /avif|avis|heic|heix|mif1/.test(buf.subarray(8, 12).toString("ascii")))
+    return "image/avif";
+  const head = buf.subarray(0, 256).toString("utf8").trimStart();
+  if (head.startsWith("<svg") || (head.startsWith("<?xml") && head.includes("<svg")))
+    return "image/svg+xml";
+  return null;
+}
+
+function publicHttps(u: URL): boolean {
+  return u.protocol === "https:" &&
+    (!u.port || u.port === "443") &&
+    !u.username && !u.password &&
+    !isPrivateHost(u.hostname);
+}
 
 export async function GET(req: Request) {
   const url = new URL(req.url).searchParams.get("url");
@@ -24,31 +50,64 @@ export async function GET(req: Request) {
   } catch {
     return NextResponse.json({ error: "Bad url" }, { status: 400 });
   }
-  if (target.protocol !== "https:") {
-    return NextResponse.json({ error: "Only https allowed" }, { status: 403 });
+  if (!publicHttps(target)) {
+    return NextResponse.json({ error: "Only public https images allowed" }, { status: 403 });
   }
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20000);
   try {
-    const r = await fetch(target.href, { signal: ctl.signal, redirect: "follow" });
-    if (!r.ok) {
-      return NextResponse.json({ ok: false, error: "HTTP " + r.status }, { status: 502 });
+    let current = target;
+    let r: Response | null = null;
+    for (let hop = 0; hop <= 3; hop++) {
+      r = await fetch(current.href, { signal: ctl.signal, redirect: "manual" });
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get("location");
+        if (!loc || hop === 3) {
+          return NextResponse.json({ ok: false, error: "Too many redirects" }, { status: 502 });
+        }
+        const next = new URL(loc, current);
+        if (!publicHttps(next)) {
+          return NextResponse.json({ ok: false, error: "Redirect refused" }, { status: 403 });
+        }
+        current = next;
+        continue;
+      }
+      break;
     }
-    const contentType = r.headers.get("content-type") || "";
-    if (!contentType.startsWith("image/")) {
-      return NextResponse.json({ ok: false, error: "Not an image" }, { status: 502 });
+    if (!r || !r.ok || !r.body) {
+      return NextResponse.json(
+        { ok: false, error: "HTTP " + (r ? r.status : "?") }, { status: 502 });
     }
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length > MAX_BYTES || buf.length < 2500) {
+    const declared = Number(r.headers.get("content-length") || 0);
+    if (declared > MAX_BYTES) {
+      return NextResponse.json({ ok: false, error: "Image too large" }, { status: 502 });
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const reader = r.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_BYTES) {
+        await reader.cancel().catch(() => {});
+        return NextResponse.json({ ok: false, error: "Image too large" }, { status: 502 });
+      }
+      chunks.push(Buffer.from(value));
+    }
+    const buf = Buffer.concat(chunks);
+    if (buf.length < 2500) {
       return NextResponse.json({ ok: false, error: "Image size out of range" }, { status: 502 });
     }
-    const dataUrl = `data:${contentType.split(";")[0]};base64,${buf.toString("base64")}`;
-    return NextResponse.json({ ok: true, dataUrl, contentType: contentType.split(";")[0] });
+    const contentType = sniffImage(buf);
+    if (!contentType) {
+      return NextResponse.json({ ok: false, error: "Not an image" }, { status: 502 });
+    }
+    const dataUrl = `data:${contentType};base64,${buf.toString("base64")}`;
+    return NextResponse.json({ ok: true, dataUrl, contentType });
   } catch (e) {
-    return NextResponse.json(
-      { ok: false, error: (e as Error).message || "Fetch failed" },
-      { status: 502 }
-    );
+    console.error("[wine-cellar] fetch-blob failed:", e);
+    return NextResponse.json({ ok: false, error: "Fetch failed" }, { status: 502 });
   } finally {
     clearTimeout(timer);
   }

@@ -15,7 +15,8 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
   let body: { query?: unknown } = {};
   try {
-    body = await req.json();
+    const parsed = await req.json();
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     return NextResponse.json({ error: "Bad request" }, { status: 400 });
   }
@@ -35,7 +36,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ results });
   } catch (e) {
     return NextResponse.json(
-      { results: [], error: (e as Error).message || "Search failed" },
+      { results: [], error: "Search failed" },
       { status: 502 }
     );
   }

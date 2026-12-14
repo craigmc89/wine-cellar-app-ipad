@@ -29,7 +29,8 @@ export async function POST(req: Request) {
     country?: unknown;
   } = {};
   try {
-    body = await req.json();
+    const parsed = await req.json();
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     return NextResponse.json({ error: "Bad request" }, { status: 400 });
   }
@@ -47,18 +48,26 @@ export async function POST(req: Request) {
       country: str(body.country),
     };
   const key = cacheKey("scores",
-    [identity.producer, identity.name, identity.vintage]);
+    [identity.producer, identity.name, identity.vintage,
+     identity.grapes, identity.region, identity.country]);
   const cached = await getCached<unknown[]>(key);
   if (cached) return NextResponse.json({ scores: cached, cached: true });
   try {
     const scores = await lookupWineScores(identity);
-    if (Array.isArray(scores) && scores.length) {
+    // Cache only a lookup that actually found something. An all-null
+    // result may just be a search outage; remembering it for 7 days
+    // would hide a real score. (Genuine no-score wines simply
+    // re-check next time — correct, if slower.)
+    const found = Array.isArray(scores) && scores.some(
+      (s: { score?: unknown; sourceUrl?: unknown }) =>
+        s && (s.score != null || s.sourceUrl));
+    if (found) {
       await setCached(key, scores, TTL.scoresSeconds);
     }
     return NextResponse.json({ scores });
   } catch (e) {
     return NextResponse.json(
-      { scores: [], error: (e as Error).message || "Score lookup failed" },
+      { scores: [], error: "Score lookup failed" },
       { status: 502 }
     );
   }

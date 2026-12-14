@@ -42,12 +42,29 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL("/login?setup=1", req.url));
   }
 
-  const presented = req.cookies.get(COOKIE_NAME)?.value;
+  const presented = req.cookies.get(COOKIE_NAME)?.value || "";
   const expected = await expectedCookie(password);
-  const authed =
-    presented === expected && presented.length === expected.length;
+  let diff = presented.length === expected.length ? 0 : 1;
+  for (let i = 0; i < expected.length; i++)
+    diff |= (presented.charCodeAt(i) || 0) ^ expected.charCodeAt(i);
+  const authed = diff === 0;
 
-  if (authed) return NextResponse.next();
+  if (authed) {
+    // Defence-in-depth CSRF: a mutating API call carrying an Origin
+    // from another site is refused (SameSite=Lax already blocks the
+    // cookie cross-site in modern browsers; this covers the rest).
+    if (path.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
+      const origin = req.headers.get("origin");
+      if (origin) {
+        let originHost = "";
+        try { originHost = new URL(origin).host; } catch { /* unparseable: refuse below */ }
+        if (originHost !== req.nextUrl.host) {
+          return NextResponse.json({ error: "Cross-origin request refused" }, { status: 403 });
+        }
+      }
+    }
+    return NextResponse.next();
+  }
 
   if (path.startsWith("/api/")) {
     return NextResponse.json({ error: "Not signed in" }, { status: 401 });
