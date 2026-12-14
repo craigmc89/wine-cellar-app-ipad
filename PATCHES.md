@@ -59,8 +59,11 @@ checks, so below 768px the page is exactly the phone layout.
   still centred.
 - **Touch targets:** buttons min 48px, filter chips / flavour chips
   / stepper buttons min 44px at tablet widths.
-- **Actions row:** three across in portrait, five in landscape
-  (the shop note spans the full width).
+- **Actions row:** three across in both orientations (the shop
+  note spans the full width), so the six Scan & add buttons —
+  including "Re-add a favourite", ported 14 Dec 2026 — form a
+  clean 3×2 grid. Landscape was five across when there were five
+  buttons.
 
 ## Label-scanner fix (ported from the phone app, 11 Dec 2026)
 
@@ -192,3 +195,225 @@ pushes.
   barcode flows, home-screen install), and live shared-cellar sync
   between the two Vercel projects — that needs the Postgres database
   Craig has not created yet.
+
+## Filter chip rows (single scrollable row) — ported 14 Dec 2026
+
+Ported from the phone app (phone commit `c0f1f85`); snippet
+`scripts/snippets/chips.css` copied verbatim, applied by
+`scripts/patch-chips.py`; idempotent, fails loudly on a missing or
+ambiguous anchor. The iPad repo was copied from the phone app
+before this fix, so the filter chips could still orphan "Wishlist"
+on a second row here.
+
+- The cellar filter chips, the food chips and the occasion chips
+  are single horizontally scrollable rows (`flex-wrap:nowrap`,
+  `overflow-x:auto`, chips `flex:none` + `white-space:nowrap`,
+  min-height 44px), so no chip is orphaned on a second row and
+  every chip in a row is the same height. The flavour chips on the
+  add / log-a-drink forms are a multi-select cloud and keep
+  wrapping. (The food/occasion rows are then superseded by the
+  tonight-chips port below, exactly as on the phone.)
+- No edge fade, deliberately: the chip cut off at the right edge
+  is the scroll hint.
+- iPad adaptation: the CSS is inserted before the iPad layout
+  block rather than last in the style block, so the tablet rules
+  still win ties at ≥768px. The sidebar, bottle grid and docked
+  detail panel are untouched.
+- Verification: see "Phone improvements port — verification" at
+  the end of this file.
+
+## Recommendation price deadline (`scripts/patch-rec-price.py`) — ported 14 Dec 2026
+
+Ported from the phone app (phone commit `e420541`); snippet
+`scripts/snippets/rec-price-deadline.js` copied verbatim, applied
+by `scripts/patch-rec-price.py`; idempotent, fails loudly on a
+missing or ambiguous anchor. The iPad repo was copied from the
+phone app before this fix, so recommendation prices here could
+still sit on "Finding best price…" for minutes.
+
+- Root cause (as on the phone): the price queue ran picks strictly
+  one at a time and each `searchWeb` call had no overall deadline
+  — only 25s per fetch attempt, with the retry chain able to spend
+  over three minutes on one pick, so six picks could take ~20
+  minutes; and prices could not start until the whole
+  bottle-image queue had drained.
+- Fix: a hard 15s deadline per pick (`REC_PRICE_DEADLINE_MS`) — a
+  pick that has not answered is abandoned, the card falls back
+  honestly ("Check price") and the queue moves on; a late answer
+  is dropped. A failed search records the attempt
+  (`priceTriedAt`). The price queue runs alongside the image queue
+  (at most two searches in flight), so prices no longer wait for
+  every image to drain.
+- No iPad-specific adaptation was needed: the recommendation code
+  and both anchors are identical in the two apps, and nothing
+  here touches the sidebar, grid or detail panel. Still no
+  price-watch cron in this app — this is the in-page queue only.
+- Verification: see "Phone improvements port — verification" at
+  the end of this file.
+
+## Design improvements, round 2 (`scripts/patch-design2.py`) — ported 14 Dec 2026
+
+Ported from the phone app (phone commit `c8e71d1`); snippets
+`scripts/snippets/design2.css` and `design2.js` copied verbatim,
+applied by `scripts/patch-design2.py`; idempotent, fails loudly
+on a missing or ambiguous anchor. Seven design items, notebook
+identity kept throughout; no feature, field or behaviour removed.
+The phone app's bottom tab bar is not part of this app and none of
+the seven items depends on it.
+
+- **Bottle page hero:** the detail sheet's top is a profile — big
+  bottle photo (132px thumb), the vintage as a large serif number,
+  Craig's rating prominent with filled glasses + number. On the
+  iPad this tops the docked side panel; the sheet opens, switches
+  and closes exactly as before. The "Vintage" and "Your rating"
+  facts were dropped from the facts list because the hero shows
+  them.
+- **Catalogue photo treatment:** `.thumb` (cards, hero,
+  recommendations, timeline) has one soft cream backdrop
+  (#F7F4EE) with a gentle shadow and a 1px inset rule. Photos are
+  never cropped or distorted. The iPad card thumbnail sizing
+  (84px, 3:4) is in the iPad block, which still comes later and
+  wins ties.
+- **Stats visuals:** a `#stat-visuals` block under the four stat
+  numbers, rendered by `renderStatVisuals()` from the real
+  cellar: bottles in the cellar by style (Red / White / Rosé /
+  Orange / Sparkling, plus Other when present) as small bars, and
+  the average rating as a gauge with the tasting count. Honest
+  with one bottle; hidden entirely with an empty cellar.
+- **Card quick actions:** each card carries "Log a drink" (cellar
+  wines with bottles left — opens the existing `openDrink` form)
+  and a wishlist toggle ("Add to wishlist" / "Move to cellar").
+  Both stop propagation so the card itself does not open, and the
+  card's click/keydown handlers ignore events from the buttons.
+  The toggle is `toggleWineList(w)`, shared with the detail
+  sheet's Move button. In-flow buttons inside the card body, so
+  they lay out inside the vertical iPad cards as they do in the
+  phone rows.
+- **Journal timeline:** each tasting entry leads with the date in
+  serif (`.tl-date`, from `fmtDate`), then the photo, name,
+  rating with glasses and note. Same data, same month grouping;
+  the date left the `meta` line.
+- **Filled-glass ratings:** `glassesHTML(rating)` renders ten
+  small wine-glass SVGs, filled burgundy to the rounded rating,
+  outline for the rest; the number stays alongside ("8/10"). Used
+  on cards (a row under the meta), in journal entries, on the
+  detail hero and in the detail Tastings list. The existing
+  rating badge/pill is untouched.
+- **Sort control:** a `<select id="sort-by">` next to the search —
+  Default (current order: cellar, finished, wishlist; newest
+  added first), Highest rated, Vintage newest / oldest, Price
+  highest / lowest (current price, else price paid), Date added
+  newest / oldest. Session-only (`var sortBy`); `sortWines(a, b)`
+  replaces the old comparator in `render()`, so it composes with
+  the search and filter chips (and therefore with the sidebar
+  filters, which click those chips).
+- iPad adaptation: the CSS is inserted before the iPad layout
+  block rather than last in the style block, so the tablet rules
+  still win ties at ≥768px. Sidebar, bottle grid and docked
+  detail panel are untouched.
+- Verification: see "Phone improvements port — verification" at
+  the end of this file.
+
+## Tonight picker chips (no cut-off) — ported 14 Dec 2026
+
+Ported from the phone app (phone commit `e492ef0`); snippet
+`scripts/snippets/tonight-chips.css` copied verbatim, applied by
+`scripts/patch-tonight-chips.py`; idempotent, fails loudly on a
+missing or ambiguous anchor.
+
+- The food chips (#food-chips, 9 chips) and occasion chips
+  (#occasion, 3 chips) in "What should I open tonight?" were
+  single horizontally scrollable rows (after the chips port
+  above), so the chips at the right edge were sliced mid-word.
+  They are now fixed layouts: food chips a 2-column grid with
+  equal-width chips and the 9th chip (Celebration) spanning the
+  full width of the final row; occasion chips one row of three
+  equal-width chips (`flex:1`). Nothing is cut off and nothing
+  scrolls; text may wrap to a second line inside a chip instead
+  of being clipped, and rows stretch so every chip stays the
+  same height. At iPad widths the grid just gets wider chips.
+- The cellar filter chips (#chips) keep scrolling. No colour,
+  selected-state or behaviour change; the tonight picker's logic
+  is untouched.
+- iPad adaptation: the CSS is inserted before the iPad layout
+  block (but after chips.css, preserving the phone's relative
+  order), so it wins over the scrollable-row rules while the
+  tablet rules still win ties at ≥768px.
+- Verification: see "Phone improvements port — verification" at
+  the end of this file.
+
+## Re-add a favourite (`scripts/patch-readd.py`) — ported 14 Dec 2026
+
+Ported from the phone app (phone commit `14ff371`); snippets
+`scripts/snippets/readd.css` and `readd.js` copied verbatim,
+applied by `scripts/patch-readd.py`; idempotent, fails loudly on
+a missing or ambiguous anchor.
+
+- A sixth button, "Re-add a favourite" (heart glyph, same
+  `btn gold` styling as the other secondary buttons), joins the
+  "Scan & add" actions; "Scan a bottle" stays the burgundy
+  primary in the first cell. It is deliberately not in the
+  sidebar — the sidebar's Add a wine group is unchanged.
+- Tapping it opens a sheet (`ov-readd`, same overlay pattern as
+  the other sheets; centred and wider at tablet widths like the
+  rest) listing finished bottles (`isFinished`: list "cellar",
+  qty 0), most recently finished first by last drink date, then
+  newest added. Each row shows the bottle thumbnail, vintage +
+  name, producer · region, and the last rating where one was
+  given (filled glasses + number, plus the last-drunk date).
+  Tapping a row adds one bottle back (`qty` + 1, list "cellar")
+  via the existing `save()` / `render()` / `toast()`, closes the
+  sheet and confirms ("Added back to your cellar — 2023 Catena
+  Malbec."). With no finished bottles the sheet shows an honest
+  empty state ("Nothing finished yet — log a bottle as drunk and
+  it will wait here, ready to re-add.").
+- iPad adaptations: (1) the CSS is inserted before the iPad
+  layout block rather than last in the style block, so the
+  tablet rules still win ties at ≥768px; (2) the landscape
+  actions row in the iPad block changes from five columns to
+  three (`.actions{grid-template-columns:repeat(3,1fr)}` in
+  `scripts/snippets/ipad.css` and the applied copy in the page),
+  so the six buttons form a clean 3×2 grid in both orientations
+  instead of 5+1 in landscape. Portrait was already three across.
+  Sidebar, bottle grid and docked detail panel are otherwise
+  untouched.
+- Verification: see "Phone improvements port — verification" at
+  the end of this file.
+
+## Phone improvements port — verification (14 Dec 2026)
+
+The five ports above (filter chips, recommendation price deadline,
+design round 2, tonight chips, re-add a favourite) were applied in
+the phone's order and verified together before pushing:
+
+- `npm run build` passes; the route list shows every API route
+  except `/api/cron/price-watch` (still absent by design —
+  `vercel.json` has no crons). Both inline script blocks parse.
+- Every new marker present (hero-thumb, glassesHTML, sort-by,
+  stat-visuals, REC_PRICE_DEADLINE_MS, btn-readd/ov-readd, the four
+  CSS blocks) and every iPad marker intact (ipad-nav,
+  min-width:768px rules, "Wine Cellar — iPad" title, label-scanner
+  gate, drinkers section). CSS order in the style block: chips,
+  design2, tonight-chips, re-add, then the iPad layout block last,
+  so tablet rules still win ties at ≥768px.
+- All five patch scripts re-run print "already applied"
+  (idempotent).
+- jsdom render checks against the served page with a stubbed
+  `/api/state` and tablet matchMedia, seeded cellar (Errazuriz
+  2024 in cellar, Catena Malbec 2023 finished with a drink logged
+  at 9, Cloudy Bay Sauvignon Blanc 2023 wishlist): 28/28 —
+  sidebar injected with live counts, 3 cards with glasses row and
+  quick actions, stat visuals rendered, filter chips computed
+  nowrap, food chips computed as a grid (9 chips), occasion chips
+  3, sort-by-rating reorders, detail hero (thumb, vintage, rating
+  glasses) opens, journal date present, re-add sheet lists the
+  finished bottle and tapping it puts it back in the cellar,
+  wishlist quick-action toggle flips, no page errors. Empty
+  cellar: 7/7 — empty state, stat visuals hidden, re-add empty
+  state, sidebar and sort present, no page errors.
+- Caveats: jsdom has no layout engine, so grid/panel pixel
+  positions rest on structure and computed styles, not measured
+  geometry; the docked-panel behaviour itself was not re-measured
+  in a real viewport this time (the iPad CSS/JS is unchanged apart
+  from the actions-row column count). Not verified on a real iPad
+  in Safari, and the live deploy/sync is checked separately.

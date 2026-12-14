@@ -1,0 +1,43 @@
+/* ---------- tonight picker chips (no cut-off) ----------
+   The food chips (#food-chips) and occasion chips (#occasion)
+   in "What should I open tonight?" were single scrollable rows,
+   so the chips at the right edge were sliced mid-word
+   ("Roast..." / "Something spe..."). They are now fixed layouts
+   with nothing cut off and no scrolling:
+   - Food chips: 2-column grid, equal-width chips; the 9th chip
+     (Celebration) spans the full width of the final row, so
+     there is no orphan.
+   - Occasion chips: one row, three equal-width chips (flex:1).
+   Text may wrap to a second line inside a chip instead of being
+   clipped; rows stretch so every chip stays the same height.
+   This block sits later in the style block than chips.css and
+   uses id selectors, so it wins over the scrollable-row rules
+   there. The cellar filter chips (#chips) and every other
+   scrollable chip row are untouched — they keep scrolling.
+   Selected state (pale pink fill, burgundy text) and selection
+   behaviour are unchanged. */
+#food-chips{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+  overflow:visible;
+}
+#food-chips .chip{
+  flex:none;
+  white-space:normal;
+  text-align:center;
+  min-width:0;
+  width:100%;
+}
+#food-chips .chip:last-child{grid-column:1 / -1}
+#occasion{
+  display:flex;
+  flex-wrap:nowrap;
+  overflow:visible;
+}
+#occasion .chip{
+  flex:1 1 0;
+  white-space:normal;
+  text-align:center;
+  min-width:0;
+}

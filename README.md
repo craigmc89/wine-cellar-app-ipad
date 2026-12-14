@@ -74,6 +74,22 @@ Wine Spectator, Wine Enthusiast, James Suckling, Wine-Searcher) and a
 exists. Barcode scanner (camera, photo or typed digits) and a price
 history chart on each wine's page.
 
+Ported from the phone app on 14 Dec 2026:
+- **Design improvements, round 2:** bottle-page hero (big photo,
+  large serif vintage, rating with filled glasses), catalogue photo
+  treatment (one cream backdrop + gentle shadow on every bottle
+  photo), stats visuals (bottles by style as bars, average rating
+  as a gauge), card quick actions (log a drink / wishlist toggle
+  without opening the detail page), tasting history as a journal,
+  ratings as filled wine glasses with the number alongside, and a
+  sort control (rating, vintage, price, date added) next to the
+  search. Applied by `scripts/patch-design2.py`; see `PATCHES.md`.
+- **Re-add a favourite:** a sixth button in the "Scan & add" grid
+  (clean 3×2 grid) opens a sheet of finished bottles, most recently
+  finished first; tapping one adds a bottle back into the cellar.
+  Applied by `scripts/patch-readd.py`; see `PATCHES.md`.
+
+
 The price watch here checks prices when the app is opened and when
 "Check wishlist prices now" is tapped. There is no daily background
 cron in this app — the phone app owns the 07:00 daily price-watch

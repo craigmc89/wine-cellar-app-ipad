@@ -1,0 +1,27 @@
+/* ---------- filter chip rows ----------
+   Single horizontally scrollable rows, no wrapping: the cellar
+   filter chips (#chips), the food chips (#food-chips) and the
+   occasion chips (.occasion). Chips never shrink and never wrap
+   mid-word, so no chip is orphaned alone on a second row, and
+   every chip in a row is the same height (one flex row, stretch).
+   The flavour chips on the add / log-a-drink forms
+   (.flavour-chips) are a multi-select cloud and keep wrapping —
+   they are not touched. The selected state is unchanged (pale
+   pink fill, burgundy text).
+
+   No edge fade: a static fade would dim the last chip even when
+   the row is scrolled all the way right. The chip cut off at the
+   right edge is the scroll hint. */
+.chips, .occasion{
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  overflow-y:hidden;
+  scrollbar-width:none;
+  -webkit-overflow-scrolling:touch;
+}
+.chips::-webkit-scrollbar, .occasion::-webkit-scrollbar{display:none}
+.chips .chip, .occasion .chip{
+  flex:none;
+  white-space:nowrap;
+  min-height:44px;
+}

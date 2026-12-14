@@ -680,6 +680,178 @@
 .drinkers{display:flex;flex-direction:column}
 .drinkers .finding{margin-bottom:2px}
 .drinkers .finding:last-of-type{padding-bottom:2px}
+/* ---------- filter chip rows ----------
+   Single horizontally scrollable rows, no wrapping: the cellar
+   filter chips (#chips), the food chips (#food-chips) and the
+   occasion chips (.occasion). Chips never shrink and never wrap
+   mid-word, so no chip is orphaned alone on a second row, and
+   every chip in a row is the same height (one flex row, stretch).
+   The flavour chips on the add / log-a-drink forms
+   (.flavour-chips) are a multi-select cloud and keep wrapping —
+   they are not touched. The selected state is unchanged (pale
+   pink fill, burgundy text).
+
+   No edge fade: a static fade would dim the last chip even when
+   the row is scrolled all the way right. The chip cut off at the
+   right edge is the scroll hint. */
+.chips, .occasion{
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  overflow-y:hidden;
+  scrollbar-width:none;
+  -webkit-overflow-scrolling:touch;
+}
+.chips::-webkit-scrollbar, .occasion::-webkit-scrollbar{display:none}
+.chips .chip, .occasion .chip{
+  flex:none;
+  white-space:nowrap;
+  min-height:44px;
+}
+
+  /* ---------- design improvements, round 2 ----------
+     Bottle-page hero, catalogue photo treatment, stats visuals,
+     card quick actions, journal timeline, filled-glass ratings,
+     sort control. Notebook palette throughout; no behaviour
+     changes beyond the seven items. */
+
+  /* 2. Catalogue photo treatment — every bottle photo, whatever
+     its shape or background, sits on the same soft cream backdrop
+     with a gentle shadow, like a shop catalogue. The photos
+     themselves are never cropped or distorted. */
+  .thumb{background:#F7F4EE;box-shadow:0 2px 10px rgba(31,27,24,.10), inset 0 0 0 1px #EFEAE0}
+  .thumb img.official{background:#F7F4EE}
+  .thumb .monogram{background:#F7F4EE}
+
+  /* 1. Bottle page hero — big photo, vintage as a large serif
+     number, rating prominent. Same detail sheet, only its top. */
+  .detail-hero{display:flex;gap:18px;align-items:flex-start}
+  .detail-hero .hero-thumb{width:132px;flex:none;aspect-ratio:3/4;min-height:0}
+  .detail-hero .hero-text{flex:1;min-width:0}
+  .hero-vintage{
+    font-family:var(--serif);font-size:2.9rem;line-height:1;font-weight:600;
+    color:var(--text);margin:10px 0 2px;font-variant-numeric:tabular-nums;
+  }
+  .hero-rating{display:flex;align-items:center;gap:8px;margin:10px 0 2px;flex-wrap:wrap}
+  .hero-rating-num{font-size:1.05rem;font-weight:700;font-variant-numeric:tabular-nums}
+  @media(max-width:420px){
+    .detail-hero .hero-thumb{width:104px}
+    .hero-vintage{font-size:2.4rem}
+  }
+
+  /* 3. Stats visuals — bottles by style as small bars, average
+     rating as a gauge. The numbers stay; the visuals sit below. */
+  .stat-visuals{
+    margin:0 0 16px;background:var(--surface);border:1px solid var(--border);
+    border-radius:var(--radius);padding:14px 16px;
+  }
+  .sv-title{font-family:var(--serif);font-size:1.05rem;font-weight:600;margin-bottom:10px}
+  .sv-row{display:flex;align-items:center;gap:10px;margin:6px 0}
+  .sv-label{flex:0 0 74px;color:var(--dim);font-size:.9rem}
+  .sv-track{flex:1;height:8px;border-radius:999px;background:var(--surface-3);overflow:hidden}
+  .sv-fill{display:block;height:100%;background:var(--accent);border-radius:999px}
+  .sv-count{flex:0 0 20px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;font-size:.92rem}
+  .sv-gauge{display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
+  .sv-gauge-label{flex:0 0 74px;color:var(--dim);font-size:.9rem}
+  .sv-gauge .sv-track{flex:1}
+  .sv-gauge .sv-count{flex:0 0 auto}
+  .sv-note{color:var(--dim);font-size:.92rem}
+
+  /* 4. Card quick actions — small, unobtrusive, thumb-friendly.
+     In-flow buttons, so they lay out the same at iPad widths. */
+  .card-qa{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .qa-btn{
+    min-height:40px;padding:7px 13px;border-radius:999px;
+    border:1px solid var(--border);background:var(--surface-2);
+    color:var(--text);font-size:.88rem;font-weight:600;cursor:pointer;
+  }
+  .qa-btn:active{background:var(--surface-3)}
+  .qa-btn.qa-log{border-color:var(--accent);color:var(--accent)}
+
+  /* 5. Journal timeline — each tasting is a diary entry: the date
+     first, in serif, then photo, name, rating and note together. */
+  .tl-date{
+    font-family:var(--serif);font-size:1.05rem;font-weight:600;
+    color:var(--text);display:block;margin-bottom:5px;
+  }
+  .tl-item .tl-card{align-items:flex-start}
+
+  /* 6. Filled-glass ratings — ten small wine glasses, filled to
+     the rounded rating; the number always stays alongside. */
+  .glasses{display:inline-flex;align-items:center;gap:2px;vertical-align:middle}
+  .glasses svg{width:11px;height:15px}
+  .glasses .g-full{color:var(--accent)}
+  .glasses .g-empty{color:#CFC3B8}
+  .glasses-num{font-size:.88rem;font-weight:700;font-variant-numeric:tabular-nums;margin-left:6px}
+  .glasses-row{display:flex;align-items:center;margin-top:6px}
+  .glasses-row .glasses-num{margin-left:6px}
+
+  /* 7. Sort control — sits next to the search on the Cellar tab. */
+  .search{display:flex;gap:10px;align-items:stretch}
+  .search input{flex:1;min-width:0}
+  .sort-wrap{flex:none;display:flex;align-items:center}
+  .sort-wrap select{
+    min-height:52px;border:1px solid var(--border);border-radius:14px;
+    background:var(--surface);padding:0 10px;font-weight:600;
+    font-size:.92rem;max-width:172px;
+  }
+
+/* ---------- tonight picker chips (no cut-off) ----------
+   The food chips (#food-chips) and occasion chips (#occasion)
+   in "What should I open tonight?" were single scrollable rows,
+   so the chips at the right edge were sliced mid-word
+   ("Roast..." / "Something spe..."). They are now fixed layouts
+   with nothing cut off and no scrolling:
+   - Food chips: 2-column grid, equal-width chips; the 9th chip
+     (Celebration) spans the full width of the final row, so
+     there is no orphan.
+   - Occasion chips: one row, three equal-width chips (flex:1).
+   Text may wrap to a second line inside a chip instead of being
+   clipped; rows stretch so every chip stays the same height.
+   This block sits later in the style block than chips.css and
+   uses id selectors, so it wins over the scrollable-row rules
+   there. The cellar filter chips (#chips) and every other
+   scrollable chip row are untouched — they keep scrolling.
+   Selected state (pale pink fill, burgundy text) and selection
+   behaviour are unchanged. */
+#food-chips{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+  overflow:visible;
+}
+#food-chips .chip{
+  flex:none;
+  white-space:normal;
+  text-align:center;
+  min-width:0;
+  width:100%;
+}
+#food-chips .chip:last-child{grid-column:1 / -1}
+#occasion{
+  display:flex;
+  flex-wrap:nowrap;
+  overflow:visible;
+}
+#occasion .chip{
+  flex:1 1 0;
+  white-space:normal;
+  text-align:center;
+  min-width:0;
+}
+
+/* ---------- re-add a favourite ---------- */
+.readd-list{display:flex;flex-direction:column}
+.readd-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--border);padding:12px 2px;cursor:pointer;font-family:var(--sans);color:var(--text)}
+.readd-row:last-child{border-bottom:0}
+.readd-row .thumb{width:52px;flex:none}
+.readd-row .readd-body{flex:1;min-width:0}
+.readd-row h3{font-family:var(--serif);font-size:1.05rem;margin:0 0 2px;font-weight:600}
+.readd-row .readd-meta{color:var(--faint);font-size:.88rem}
+.readd-row .readd-rating{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:.85rem;color:var(--faint)}
+.readd-row .readd-rating .glasses-num{font-weight:700;color:var(--text)}
+.readd-row .readd-add{flex:none;font-size:.85rem;font-weight:700;color:var(--accent);border:1.5px solid var(--accent);border-radius:999px;padding:7px 12px}
+.readd-empty{color:var(--faint);line-height:1.55;margin:6px 0 0}
+
 /* ---------- iPad layout (this app only) ----------
    Tablet shell on top of the tasting-notebook design: a persistent
    left sidebar, a 2–3 column bottle grid and the wine detail as a
@@ -753,7 +925,7 @@
 }
 
 @media(min-width:1024px){
-  .actions{grid-template-columns:repeat(5,1fr)}
+  .actions{grid-template-columns:repeat(3,1fr)}
   .grid{grid-template-columns:1fr 1fr 1fr}
 }
 </style>
@@ -788,12 +960,27 @@
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6v12M8 6v12M11 6v12M14.5 6v12M18 6v12M20.5 6v12"/></svg>
       Scan barcode
     </button>
+    <button class="btn gold" id="btn-readd" type="button">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5C7 16.5 4 13.6 4 10.2 4 7.6 6 5.5 8.5 5.5c1.5 0 2.8.8 3.5 2 .7-1.2 2-2 3.5-2C18 5.5 20 7.6 20 10.2c0 3.4-3 6.3-8 10.3z"/></svg>
+      Re-add a favourite
+    </button>
     <p class="shop-note">Check a wine before you buy, or photograph a restaurant wine list for the best picks for your taste and what they're worth. Details, scores, reviews, serving notes and the official bottle image are pulled in automatically, with nothing added unless you choose to.</p>
   </section>
 
+  <div class="stat-visuals" id="stat-visuals" aria-label="Cellar at a glance"></div>
   <div class="search">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
     <input id="search" type="search" placeholder="Search by name, producer, region or grape…" aria-label="Search wines" autocomplete="off" />
+    <select id="sort-by" aria-label="Sort wines">
+      <option value="default" selected>Default order</option>
+      <option value="rating">Highest rated</option>
+      <option value="vintage-desc">Vintage: newest</option>
+      <option value="vintage-asc">Vintage: oldest</option>
+      <option value="price-desc">Price: highest</option>
+      <option value="price-asc">Price: lowest</option>
+      <option value="added-desc">Date added: newest</option>
+      <option value="added-asc">Date added: oldest</option>
+    </select>
   </div>
 
   <nav class="chips" aria-label="Filter wines" id="chips">
@@ -871,6 +1058,13 @@
     </div>
   </section>
 </main>
+
+  <div class="overlay" id="ov-readd" role="dialog" aria-modal="true" aria-labelledby="readd-title">
+    <div class="sheet">
+      <div class="sheet-head"><h2 id="readd-title">Re-add a favourite</h2><button class="x" type="button" data-close aria-label="Close">✕</button></div>
+      <div class="readd-list" id="readd-list" data-dynamic></div>
+    </div>
+  </div>
 
 <!-- Add / edit wine -->
 <div class="overlay" id="ov-form" role="dialog" aria-modal="true" aria-labelledby="form-title">
@@ -1736,6 +1930,167 @@ function resetDrinkTasting(){
     });
   });
 })();
+/* ---------- design improvements, round 2 ----------
+   Bottle-page hero helpers, filled-glass ratings, stats visuals,
+   card quick actions, sort control. No data or feature changes;
+   every helper below reuses the existing functions. */
+
+/* 6. Filled-glass rating: ten small wine glasses, filled to the
+   rounded rating. The number is kept alongside by the caller —
+   the glasses never replace it. */
+function glassesHTML(rating){
+  var r = Math.round(num(rating) || 0);
+  if (r < 0) r = 0; if (r > 10) r = 10;
+  var out = '<span class="glasses" aria-hidden="true">';
+  for (var i = 1; i <= 10; i++){
+    var full = i <= r;
+    out += '<svg viewBox="0 0 12 16" class="' + (full ? "g-full" : "g-empty") + '">'
+      + '<path d="M2 1h8v3.2a4 4 0 0 1-8 0V1z" fill="' + (full ? "currentColor" : "none") + '"'
+      + (full ? "" : ' stroke="currentColor" stroke-width="1.1"') + '/>'
+      + '<path d="M6 8.5V13M3.2 14.5h5.6" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>';
+  }
+  return out + '</span>';
+}
+
+/* 3. Stats visuals: bottles in the cellar by style as small bars,
+   and the average rating as a gauge. Honest with one bottle (a
+   single bar) and hidden entirely with an empty cellar. Called
+   from render(), next to the four stat numbers. */
+function renderStatVisuals(){
+  var el = document.getElementById("stat-visuals");
+  if (!el) return;
+  var cellar = wines.filter(function(w){ return w.list === "cellar" && (+w.qty || 0) > 0; });
+  if (!cellar.length){ el.style.display = "none"; el.innerHTML = ""; return; }
+  el.style.display = "";
+  var styles = ["Red", "White", "Rosé", "Orange", "Sparkling"];
+  var counts = {};
+  cellar.forEach(function(w){
+    var s = styles.indexOf(w.style) !== -1 ? w.style : "Other";
+    counts[s] = (counts[s] || 0) + 1;
+  });
+  if (counts.Other) styles.push("Other");
+  var max = 0;
+  styles.forEach(function(s){ if ((counts[s] || 0) > max) max = counts[s] || 0; });
+  var bars = styles.map(function(s){
+    var c = counts[s] || 0;
+    var pct = max ? Math.round(c / max * 100) : 0;
+    return '<div class="sv-row"><span class="sv-label">' + esc(s) + '</span>'
+      + '<span class="sv-track"><span class="sv-fill" style="width:' + pct + '%"></span></span>'
+      + '<span class="sv-count">' + c + '</span></div>';
+  }).join("");
+  var ratings = [];
+  wines.forEach(function(w){ (w.drinks || []).forEach(function(d){ if (d.rating > 0) ratings.push(d.rating); }); });
+  var gauge;
+  if (ratings.length){
+    var avg = ratings.reduce(function(a, b){ return a + b; }, 0) / ratings.length;
+    gauge = '<div class="sv-gauge"><span class="sv-gauge-label">Average rating</span>'
+      + '<span class="sv-track"><span class="sv-fill" style="width:' + Math.round(avg / 10 * 100) + '%"></span></span>'
+      + '<span class="sv-count">' + avg.toFixed(1) + '/10 · ' + ratings.length + ' tasting' + (ratings.length === 1 ? "" : "s") + '</span></div>';
+  } else {
+    gauge = '<div class="sv-gauge"><span class="sv-gauge-label">Average rating</span>'
+      + '<span class="sv-note">No ratings yet — log a drink to start your average.</span></div>';
+  }
+  el.innerHTML = '<div class="sv-title">Cellar by style</div>' + bars + gauge;
+}
+
+/* 4. Wishlist toggle, shared by the detail sheet and the card quick
+   action so the logic lives in exactly one place. */
+function toggleWineList(w){
+  w.list = w.list === "wishlist" ? "cellar" : "wishlist";
+  if (w.list === "cellar" && (+w.qty || 0) === 0) w.qty = 1;
+  save(); render();
+  toast(w.list === "cellar" ? "Moved to your cellar." : "Moved to your wishlist.");
+}
+
+/* 7. Sort control: session-only, default keeps the current order
+   (cellar first, then finished, then wishlist; newest added first
+   inside each group). Works with the search and filter chips
+   because render() applies all three to the same list. */
+var sortBy = "default";
+function sortWines(a, b){
+  var rank = function(w){ return w.list === "wishlist" ? 2 : (isFinished(w) ? 1 : 0); };
+  var byAddedDesc = function(x, y){ return String(y.addedAt || "").localeCompare(String(x.addedAt || "")); };
+  var ratingOf = function(w){ var r = wineRating(w); return r == null ? -1 : r; };
+  var priceOf = function(w){ var p = num(w.marketPrice) || num(w.price); return p ? p : -1; };
+  var vintOf = function(w){ var v = parseInt(w.vintage, 10); return isNaN(v) ? -1 : v; };
+  switch (sortBy){
+    case "rating": return (ratingOf(b) - ratingOf(a)) || byAddedDesc(a, b);
+    case "vintage-desc": return (vintOf(b) - vintOf(a)) || byAddedDesc(a, b);
+    case "vintage-asc": return (vintOf(a) - vintOf(b)) || byAddedDesc(a, b);
+    case "price-desc": return (priceOf(b) - priceOf(a)) || byAddedDesc(a, b);
+    case "price-asc": return (priceOf(a) - priceOf(b)) || byAddedDesc(a, b);
+    case "added-desc": return byAddedDesc(a, b);
+    case "added-asc": return byAddedDesc(b, a);
+    default: return rank(a) - rank(b) || byAddedDesc(a, b);
+  }
+}
+
+(function design2Init(){
+  var sortSel = document.getElementById("sort-by");
+  if (sortSel) sortSel.addEventListener("change", function(){
+    sortBy = sortSel.value; render();
+  });
+})();
+/* ---------- re-add a favourite ---------- */
+function lastFinishedDate(w){
+  var best = "";
+  (w.drinks || []).forEach(function(d){ if (d.date && d.date > best) best = d.date; });
+  return best;
+}
+/* The rating of the most recent tasting that gave one; else the wine's
+   own rating. Null when nobody rated it. */
+function lastRating(w){
+  var ds = w.drinks || [];
+  for (var i = ds.length - 1; i >= 0; i--){
+    var r = num(ds[i].rating);
+    if (r >= 1 && r <= 10) return Math.round(r);
+  }
+  var r2 = num(w.rating);
+  return (r2 >= 1 && r2 <= 10) ? Math.round(r2) : null;
+}
+/* Finished bottles, most recently finished first (last drink date,
+   then newest added). */
+function finishedWines(){
+  return wines.filter(isFinished).sort(function(a, b){
+    return String(lastFinishedDate(b) || b.addedAt || "").localeCompare(String(lastFinishedDate(a) || a.addedAt || ""));
+  });
+}
+function readdRowHTML(w){
+  var r = lastRating(w);
+  var d = lastFinishedDate(w);
+  return '<button type="button" class="readd-row" data-readd="'+esc(w.id)+'">'
+    + '<span class="thumb">'+thumbHTML(w)+'</span>'
+    + '<span class="readd-body"><h3>'+esc([w.vintage, w.name].filter(Boolean).join(" "))+'</h3>'
+    + '<span class="readd-meta">'+esc([w.producer, [w.region, w.country].filter(Boolean).join(", ")].filter(Boolean).join(" · "))+'</span>'
+    + ((r || d) ? '<span class="readd-rating">'
+      + (r ? glassesHTML(r)+'<span class="glasses-num">'+r+'/10</span>' : '')
+      + (d ? '<span>Last drunk '+esc(fmtDate(d))+'</span>' : '')
+      + '</span>' : '')
+    + '</span><span class="readd-add">Re-add</span></button>';
+}
+function renderReaddList(){
+  var list = finishedWines();
+  var el = $("#readd-list"); if (!el) return;
+  el.innerHTML = list.length ? list.map(readdRowHTML).join("")
+    : '<p class="readd-empty">Nothing finished yet — log a bottle as drunk and it will wait here, ready to re-add.</p>';
+}
+function openReadd(){ renderReaddList(); openOv("ov-readd"); }
+function readdWine(id){
+  var w = byId(id); if (!w) return;
+  w.qty = (+w.qty || 0) + 1;
+  w.list = "cellar";
+  save(); render(); closeOv("ov-readd");
+  toast("Added back to your cellar — " + [w.vintage, w.name].filter(Boolean).join(" ") + ".");
+}
+(function readdInit(){
+  var b = document.getElementById("btn-readd");
+  if (b) b.addEventListener("click", openReadd);
+  var list = document.getElementById("readd-list");
+  if (list) list.addEventListener("click", function(e){
+    var row = e.target.closest ? e.target.closest("[data-readd]") : null;
+    if (row) readdWine(row.getAttribute("data-readd"));
+  });
+})();
 /* ---------- render ---------- */
 var filter = "all", query = "";
 function render(){
@@ -1748,6 +2103,7 @@ function render(){
   $("#st-enjoyed").textContent = enjoyed;
   $("#st-avg").textContent = ratings.length ? (ratings.reduce(function(a,b){return a+b;},0)/ratings.length).toFixed(1)+"/10" : "—";
   $("#st-wish").textContent = wines.filter(function(w){return w.list==="wishlist";}).length;
+  renderStatVisuals();
   renderFeatures();
 
   var q = query.trim().toLowerCase();
@@ -1760,10 +2116,7 @@ function render(){
       if (hay.indexOf(q)===-1) return false;
     }
     return true;
-  }).sort(function(a,b){
-    var rank = function(w){ return w.list==="wishlist" ? 2 : (isFinished(w) ? 1 : 0); };
-    return rank(a)-rank(b) || String(b.addedAt||"").localeCompare(String(a.addedAt||""));
-  });
+  }).sort(sortWines);
 
   var grid = $("#wine-grid");
   if (!list.length){
@@ -1785,17 +2138,46 @@ function render(){
       : '<span class="row-rating"><span class="rating-none">—</span><span class="row-status">'+esc(status)+'</span></span>';
     /* A div, not a <button>: Safari mishandles flex layout on button
        elements, which can collapse the photo thumbnail on iPhone. */
+    var canLog = w.list === "cellar" && (+w.qty || 0) > 0;
     return '<div class="card" role="button" tabindex="0" data-open="'+esc(w.id)+'" aria-label="Open '+esc(w.name)+'">'
       + '<span class="thumb">'+thumbHTML(w)+'</span>'
       + '<span class="body"><h3>'+styleDotHTML(w.style)+'<span class="vintage">'+esc(w.vintage || "—")+'</span>'+esc(w.name)+ratingHTML+'</h3>'
-      + '<span class="meta">'+esc([w.producer, [w.region, w.country].filter(Boolean).join(", ")].filter(Boolean).join(" · "))+'</span></span></div>';
+      + '<span class="meta">'+esc([w.producer, [w.region, w.country].filter(Boolean).join(", ")].filter(Boolean).join(" · "))+'</span>'
+      + (rating ? '<span class="glasses-row">'+glassesHTML(rating)+'<span class="glasses-num">'+rating+'/10</span></span>' : '')
+      + '<span class="card-qa">'
+      + (canLog ? '<button type="button" class="qa-btn qa-log" data-qa-log="'+esc(w.id)+'">Log a drink</button>' : '')
+      + '<button type="button" class="qa-btn" data-qa-wish="'+esc(w.id)+'">'+(w.list==="wishlist" ? "Move to cellar" : "Add to wishlist")+'</button>'
+      + '</span></span></div>';
   }).join("");
   attachThumbFallbacks(grid, list);
   $$("[data-open]", grid).forEach(function(el){
-    el.addEventListener("click", function(){ openDetail(el.getAttribute("data-open")); });
+    el.addEventListener("click", function(e){
+      if (e.target.closest && e.target.closest(".card-qa")) return;
+      openDetail(el.getAttribute("data-open"));
+    });
     el.addEventListener("keydown", function(e){
+      if (e.target !== el) return;
       if (e.key === "Enter" || e.key === " "){ e.preventDefault(); openDetail(el.getAttribute("data-open")); }
     });
+  });
+  /* Card quick actions: log a drink / wishlist toggle without
+     opening the detail page. stopPropagation keeps the card's
+     own click/keydown from firing as well. */
+  $$("[data-qa-log]", grid).forEach(function(b){
+    b.addEventListener("click", function(e){
+      e.stopPropagation();
+      var w = byId(b.getAttribute("data-qa-log"));
+      if (w) openDrink(w);
+    });
+    b.addEventListener("keydown", function(e){ e.stopPropagation(); });
+  });
+  $$("[data-qa-wish]", grid).forEach(function(b){
+    b.addEventListener("click", function(e){
+      e.stopPropagation();
+      var w = byId(b.getAttribute("data-qa-wish"));
+      if (w) toggleWineList(w);
+    });
+    b.addEventListener("keydown", function(e){ e.stopPropagation(); });
   });
 }
 $("#search").addEventListener("input", function(e){ query = e.target.value; render(); });
@@ -4450,7 +4832,6 @@ function openDetail(id, keepOpen){
   var avg = avgRating(w);
   var facts = [];
   if (w.producer) facts.push(["Producer", w.producer]);
-  if (w.vintage) facts.push(["Vintage", w.vintage]);
   if (w.region || w.country) facts.push(["From", [w.region, w.country].filter(Boolean).join(", ")]);
   if (w.style) facts.push(["Style", w.style]);
   if (w.grapes) facts.push(["Grapes", w.grapes]);
@@ -4459,18 +4840,20 @@ function openDetail(id, keepOpen){
     + (w.marketPriceAt ? " (checked " + fmtDate(w.marketPriceAt) + ")" : "")]);
   if (num(w.targetPrice)) facts.push(["Target price", fmtMoney(num(w.targetPrice))]);
   if (w.boughtFrom) facts.push(["Bought from", w.boughtFrom]);
-  var wr = wineRating(w); if (wr) facts.push(["Your rating", "★ " + wr + "/10"]);
+  var wr = wineRating(w);
 
 
   var drinks = (w.drinks||[]).slice().sort(function(a,b){ return String(b.date).localeCompare(String(a.date)); });
-  var html = '<div class="detail-top"><span class="thumb">'+thumbHTML(w)+'</span><div>'
+  var html = '<div class="detail-hero"><span class="thumb hero-thumb">'+thumbHTML(w)+'</span><div class="hero-text">'
     + '<div class="badges" style="margin:0;padding:0">'
     + (w.list==="wishlist" ? '<span class="badge wish">Wishlist</span>'
        : isFinished(w) ? '<span class="badge done">Finished</span>'
        : '<span class="badge qty">'+(+w.qty||0)+' in cellar</span>')
     + (w.style ? '<span class="badge">'+esc(w.style)+'</span>' : '')
     + '</div>'
-    + '<p class="muted" style="margin:10px 0 0">'+esc([w.producer,w.vintage].filter(Boolean).join(" · "))+'</p>'
+    + (w.vintage ? '<div class="hero-vintage">'+esc(w.vintage)+'</div>' : '')
+    + (wr ? '<div class="hero-rating">'+glassesHTML(wr)+'<span class="hero-rating-num">'+wr+'/10</span></div>' : '')
+    + '<p class="muted" style="margin:8px 0 0">'+esc(w.producer || "")+'</p>'
     + '<p class="muted" style="margin:2px 0 0">'+esc([w.region,w.country].filter(Boolean).join(", "))+'</p>'
     + (!safePhoto(w.photo) && safePhoto(w.officialPhoto)
         ? '<p class="detail-source">' + esc(w.officialLabel || "Bottle image")
@@ -4538,7 +4921,7 @@ function openDetail(id, keepOpen){
   if (drinks.length){
     html += '<h3 class="sec">Tastings</h3>' + drinks.map(function(d){
       return '<div class="drink"><div class="top"><span>'+esc(fmtDate(d.date))+'</span>'
-        + (d.rating ? '<span class="score">★ '+d.rating+'/10</span>' : '') + '</div>'
+        + (d.rating ? '<span class="score">'+glassesHTML(d.rating)+'<span>'+d.rating+'/10</span></span>' : '') + '</div>'
         + (d.notes ? '<p>'+esc(d.notes)+'</p>' : '') + tastingLineHTML(d) + '</div>';
     }).join("");
   }
@@ -4650,10 +5033,7 @@ function openDetail(id, keepOpen){
     });
   });
   $("#btn-move").addEventListener("click", function(){
-    w.list = w.list==="wishlist" ? "cellar" : "wishlist";
-    if (w.list==="cellar" && (+w.qty||0)===0) w.qty = 1;
-    save(); render(); openDetail(id,true);
-    toast(w.list==="cellar" ? "Moved to your cellar." : "Moved to your wishlist.");
+    toggleWineList(w); openDetail(id, true);
   });
   $("#btn-edit").addEventListener("click", function(){ openForm(w); });
   $("#btn-delete").addEventListener("click", function(){
@@ -6151,9 +6531,11 @@ function maybeEnrichRecommendations(){
   paintRecEnrichStatus();
   /* Refresh pending wording (e.g. back online after an offline open). */
   if (added) recShown.forEach(function(item){ patchRecCard(item.c); });
+  /* Prices no longer wait for the images to drain: the two queues
+     run side by side (at most two searches in flight), each pick
+     deadline-bounded, so the first price can appear within seconds. */
   if (recImageQueue.length && !recImageRunning) runRecImageQueue();
-  else if (recPriceQueue.length && !recPriceRunning &&
-      !recImageRunning && !recImageQueue.length) runRecPriceQueue();
+  if (recPriceQueue.length && !recPriceRunning) runRecPriceQueue();
 }
 function recStillShown(c){
   /* Picks changed while this waited (Show different bottles, Not for
@@ -6218,23 +6600,47 @@ function runRecImageQueue(){
     return delay(1200);
   }).then(runRecImageQueue);
 }
+/* Recommendation prices: one search, one hard deadline.
+   The retry chain inside searchWeb (server proxy, direct fetch, Brave,
+   each retried once) can legitimately spend over three minutes on a
+   single pick, and six picks run one after another — that is why the
+   cards sat on "Finding best price…" for minutes in the live test.
+   A pick that has not answered within the deadline is abandoned and
+   the card falls back honestly ("Check price") instead of spinning;
+   the next visit retries it. The deadline is comfortably above a
+   healthy search (about 5–11s measured server-side) and far below
+   the worst case. The late answer, if it ever arrives, is dropped. */
+var REC_PRICE_DEADLINE_MS = 15000;
 function runRecPriceQueue(){
   var c = recPriceQueue.shift();
   if (!c){ recPriceRunning = false; paintRecEnrichStatus(); return; }
-  /* New picks queued images while prices were running: images win. */
-  if (recImageRunning || recImageQueue.length){
-    recPriceQueue.unshift(c);
-    recPriceRunning = false;
-    paintRecEnrichStatus();
-    return;
-  }
+  /* Prices run alongside the image queue now (at most two searches in
+     flight): they used to wait for every bottle image to drain first,
+     so the first price could not appear for a couple of minutes even
+     when the searches themselves were fast. */
   recPriceRunning = true;
   delete recEnrichQueued[recKey(c) + ":price"];
   paintRecEnrichStatus();
   if (!recStillShown(c) || !recNeedsPrice(c)){ runRecPriceQueue(); return; }
   recEnrichSessionTried[recKey(c) + ":price"] = true;
   var e = recEnrichEntry(c), identity = recIdentity(c);
+  var settled = false;
+  var finish = function(){
+    if (settled) return;
+    settled = true;
+    delay(900).then(runRecPriceQueue);
+  };
+  var deadline = setTimeout(function(){
+    /* Timed out: record the attempt so the card falls back honestly
+       instead of spinning, and the pick retries on a later visit. */
+    if (!num(e.price)) e.priceTriedAt = todayISO();
+    e.updatedAt = Date.now();
+    saveRecEnrichment(); patchRecCard(c);
+    finish();
+  }, REC_PRICE_DEADLINE_MS);
   searchWeb(recDisplayName(c) + " wine buy price UK").then(function(results){
+    if (settled) return; /* deadline already fired; drop the late answer */
+    clearTimeout(deadline);
     var best = bestPriceFromResults(results, identity);
     if (best){
       e.price = best.price;
@@ -6249,11 +6655,17 @@ function runRecPriceQueue(){
     }
     e.updatedAt = Date.now();
     saveRecEnrichment(); patchRecCard(c);
+    finish();
   }).catch(function(){
-    patchRecCard(c);
-  }).then(function(){
-    return delay(900);
-  }).then(runRecPriceQueue);
+    if (settled) return;
+    clearTimeout(deadline);
+    /* Failed search: record the attempt, as the no-price branch does,
+       so the card shows the honest fallback instead of staying pending. */
+    if (!num(e.price)) e.priceTriedAt = todayISO();
+    e.updatedAt = Date.now();
+    saveRecEnrichment(); patchRecCard(c);
+    finish();
+  });
 }
 window.addEventListener("online", function(){ maybeEnrichRecommendations(); });
 function renderRecommendations(){
@@ -6498,17 +6910,18 @@ function renderTimeline(){
       month = label;
       html += '<h3 class="tl-month">' + esc(label) + '</h3><ol class="tl-list">';
     }
-    var meta = [fmtDate(d.date), [w.region, w.country].filter(Boolean).join(", "), w.grapes]
+    var meta = [[w.region, w.country].filter(Boolean).join(", "), w.grapes]
       .filter(Boolean).join(" · ");
     html += '<li class="tl-item"><div class="tl-card" role="button" tabindex="0" data-tl-open="'
       + esc(w.id) + '" aria-label="Open ' + esc(w.name) + '">'
       + '<span class="thumb">' + thumbHTML(w) + '</span>'
-      + '<span class="body"><span class="badges" style="margin:0;padding:0">'
-      + (d.rating ? '<span class="badge score">★ ' + d.rating + '/10</span>'
+      + '<span class="body"><span class="tl-date">' + esc(fmtDate(d.date) || "Date not recorded") + '</span>'
+      + '<span class="badges" style="margin:0;padding:0">'
+      + (d.rating ? '<span class="badge score">★ ' + d.rating + '/10</span>' + glassesHTML(d.rating)
                   : '<span class="badge">Not rated</span>')
       + (w.style ? '<span class="badge">' + esc(w.style) + '</span>' : '')
       + '</span><h3>' + esc([w.producer, w.name, w.vintage].filter(Boolean).join(" ")) + '</h3>'
-      + '<span class="meta">' + esc(meta) + '</span>'
+      + (meta ? '<span class="meta">' + esc(meta) + '</span>' : '')
       + (d.notes ? '<p class="tl-notes">' + esc(d.notes) + '</p>' : '') + tastingLineHTML(d)
       + '</span></div></li>';
   });

@@ -85,6 +85,18 @@ FILES = [
     "scripts/snippets/labelscan.js",
     "scripts/snippets/ipad.css",
     "scripts/snippets/ipad.js",
+    "scripts/patch-chips.py",
+    "scripts/patch-rec-price.py",
+    "scripts/snippets/rec-price-deadline.js",
+    "scripts/snippets/chips.css",
+    "scripts/patch-design2.py",
+    "scripts/snippets/design2.css",
+    "scripts/snippets/design2.js",
+    "scripts/patch-tonight-chips.py",
+    "scripts/snippets/tonight-chips.css",
+    "scripts/patch-readd.py",
+    "scripts/snippets/readd.css",
+    "scripts/snippets/readd.js",
 ]
 
 
